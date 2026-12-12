@@ -1,0 +1,4 @@
+# Preserve the reviewed source bytes in checkouts and release archives.
+* -text
+*.png binary
+*.ico binary

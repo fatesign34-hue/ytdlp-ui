@@ -1,0 +1,90 @@
+name: Windows CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-publish:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore locked dependencies
+        shell: pwsh
+        run: dotnet restore .\IDM_UltraV3Pro.slnx --configfile .\NuGet.config --locked-mode
+
+      - name: Verify formatting
+        shell: pwsh
+        run: dotnet format .\IDM_UltraV3Pro.slnx --verify-no-changes --no-restore
+
+      - name: Build Release
+        shell: pwsh
+        run: dotnet build .\IDM_UltraV3Pro.slnx -c Release --no-restore
+
+      - name: Test Release
+        shell: pwsh
+        run: .\scripts\test.ps1 -Configuration Release -MinimumExpectedTests 79 -NoBuild -NoRestore
+
+      - name: Publish win-x64
+        shell: pwsh
+        run: .\scripts\publish.ps1 -Runtime win-x64 -NoRestore
+
+      - name: Detect Inno Setup and build installer
+        id: inno
+        shell: pwsh
+        run: |
+          $candidates = @(
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1),
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+          ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+          $compiler = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if ([string]::IsNullOrWhiteSpace($compiler)) {
+            'available=false' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Warning 'Inno Setup 6 is unavailable on this runner; installer compilation was skipped.'
+          }
+          else {
+            'available=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            .\scripts\build-installer.ps1 -SkipPublish -IsccPath $compiler
+          }
+
+      - name: Upload published application
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: IDM_UltraV3Pro-win-x64
+          path: artifacts/publish/win-x64/**
+          if-no-files-found: error
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: IDM_UltraV3Pro-test-results
+          path: artifacts/test-results/Release/**
+          if-no-files-found: warn
+
+      - name: Upload installer
+        if: steps.inno.outputs.available == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: IDM_UltraV3Pro-installer
+          path: artifacts/installer/IDM_UltraV3Pro_Setup_3.0.3.exe
+          if-no-files-found: error

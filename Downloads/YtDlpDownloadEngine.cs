@@ -1,0 +1,534 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
+using IDM_UltraV3Pro.Logging;
+using IDM_UltraV3Pro.Models;
+using IDM_UltraV3Pro.Models.Dependencies;
+using IDM_UltraV3Pro.Services.Dependencies;
+using IDM_UltraV3Pro.Services.Paths;
+using IDM_UltraV3Pro.Services.Settings;
+
+namespace IDM_UltraV3Pro.Downloads;
+
+public sealed class YtDlpDownloadEngine : IDownloadEngine
+{
+    private const string ProgressTemplate =
+        "download:" + YtDlpProgressParser.DownloadPrefix +
+        "%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|" +
+        "%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s";
+
+    private readonly IDependencyResolver _dependencies;
+    private readonly ISettingsService _settings;
+    private readonly IApplicationPathService _paths;
+    private readonly IProcessRunner _processRunner;
+    private readonly ICookieArgumentProvider _cookies;
+    private readonly ILoggingService _logging;
+
+    public YtDlpDownloadEngine(
+        IDependencyResolver dependencies,
+        ISettingsService settings,
+        IApplicationPathService paths,
+        IProcessRunner processRunner,
+        ICookieArgumentProvider cookies,
+        ILoggingService logging)
+    {
+        _dependencies = dependencies;
+        _settings = settings;
+        _paths = paths;
+        _processRunner = processRunner;
+        _cookies = cookies;
+        _logging = logging;
+    }
+
+    public DownloadEngineType EngineType => DownloadEngineType.YtDlp;
+
+    public bool SupportsPause => true;
+
+    public async Task<MediaInfo?> GetMediaInfoAsync(
+        DownloadTask task,
+        CancellationToken cancellationToken = default)
+    {
+        if (!UrlValidator.TryValidateHttps(task.Url, out _, out string error))
+        {
+            throw new ArgumentException(error, nameof(task));
+        }
+
+        ResolvedTools tools = await ResolveToolsAsync(cancellationToken).ConfigureAwait(false);
+        AppSettings settings = _settings.Current;
+        await using ICookieArgumentLease cookieArguments =
+            await _cookies.CreateArgumentsAsync(settings, cancellationToken).ConfigureAwait(false);
+        List<string> arguments = BuildCommonArguments(tools, cookieArguments.Arguments);
+        arguments.Add("--dump-single-json");
+        arguments.Add("--skip-download");
+        arguments.Add(task.DownloadPlaylist ? "--yes-playlist" : "--no-playlist");
+        arguments.Add("--");
+        arguments.Add(task.Url);
+
+        ProcessResult result = await _processRunner.RunAsync(
+            new ProcessRequest
+            {
+                FileName = tools.YtDlp,
+                Arguments = arguments,
+                WorkingDirectory = task.SaveFolder,
+                Timeout = TimeSpan.FromMinutes(2),
+                MaximumCapturedCharacters = 8 * 1024 * 1024
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        if (!result.IsSuccess)
+        {
+            throw new InvalidOperationException(ClassifyError(result).Message);
+        }
+
+        try
+        {
+            return ParseMediaInfo(result.StandardOutput);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            string diagnostic = result.OutputWasTruncated
+                ? "metadata_truncated: yt-dlp metadata JSON 超出当前捕获上限，输出开头已丢失。"
+                : "metadata_parse_error: yt-dlp metadata JSON 无法解析。";
+            throw new InvalidDataException(diagnostic, exception);
+        }
+    }
+
+    public async Task<DownloadEngineResult> DownloadAsync(
+        DownloadTask task,
+        IProgress<DownloadProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!UrlValidator.TryValidateHttps(task.Url, out _, out string validationError))
+        {
+            return DownloadEngineResult.Failed("invalid_url", validationError);
+        }
+
+        string saveFolder;
+        ResolvedTools tools;
+        AppSettings settings = _settings.Current;
+        try
+        {
+            saveFolder = DownloadDirectoryValidator.EnsureWritable(task.SaveFolder);
+            tools = await ResolveToolsAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return DownloadEngineResult.Cancelled();
+        }
+        catch (Exception exception)
+        {
+            return DownloadEngineResult.Failed("dependency_or_path", exception.Message);
+        }
+
+        ICookieArgumentLease cookieArguments;
+        try
+        {
+            cookieArguments = await _cookies.CreateArgumentsAsync(settings, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return DownloadEngineResult.Cancelled();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return DownloadEngineResult.Failed("cookie_configuration", exception.Message);
+        }
+
+        await using ICookieArgumentLease ownedCookieArguments = cookieArguments;
+
+        ConcurrentQueue<string> outputFiles = new();
+        int reportedErrors = 0;
+        List<string> arguments;
+        try
+        {
+            arguments = BuildDownloadArguments(task, tools, settings, saveFolder, ownedCookieArguments.Arguments);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return DownloadEngineResult.Failed("cookie_configuration", exception.Message);
+        }
+
+        ProcessResult processResult = await _processRunner.RunAsync(
+            new ProcessRequest
+            {
+                FileName = tools.YtDlp,
+                Arguments = arguments,
+                WorkingDirectory = saveFolder,
+                Timeout = TimeSpan.FromHours(24),
+                MaximumCapturedCharacters = 2 * 1024 * 1024
+            },
+            line =>
+            {
+                if (YtDlpProgressParser.TryParse(line.Text, out DownloadProgress parsed))
+                {
+                    progress?.Report(parsed);
+                    return;
+                }
+
+                if (line.Text.StartsWith(YtDlpProgressParser.OutputFilePrefix, StringComparison.Ordinal))
+                {
+                    string candidate = line.Text[YtDlpProgressParser.OutputFilePrefix.Length..].Trim();
+                    if (Path.IsPathFullyQualified(candidate))
+                    {
+                        outputFiles.Enqueue(Path.GetFullPath(candidate));
+                    }
+
+                    return;
+                }
+
+                string sanitized = SensitiveDataRedactor.Redact(line.Text);
+                if (line.Source == ProcessOutputSource.StandardError)
+                {
+                    task.AppendError(sanitized);
+                    if (line.Text.Contains("ERROR:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Interlocked.Increment(ref reportedErrors);
+                    }
+                }
+                else
+                {
+                    task.AppendLog(sanitized);
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (processResult.WasCancelled || cancellationToken.IsCancellationRequested)
+        {
+            return DownloadEngineResult.Cancelled();
+        }
+
+        string[] existingFiles = outputFiles.Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists).ToArray();
+        long totalOutputBytes = SumFileSizes(existingFiles);
+        double averageSpeed = processResult.Duration.TotalSeconds > 0
+            ? totalOutputBytes / processResult.Duration.TotalSeconds
+            : 0;
+
+        if (processResult.IsSuccess && reportedErrors == 0 && existingFiles.Length > 0)
+        {
+            return new DownloadEngineResult(
+                DownloadEngineOutcome.Success,
+                existingFiles,
+                totalOutputBytes,
+                totalOutputBytes,
+                averageSpeed,
+                SuccessfulItems: existingFiles.Length);
+        }
+
+        if (existingFiles.Length > 0)
+        {
+            (string Code, string Message) error = ClassifyError(processResult);
+            return new DownloadEngineResult(
+                DownloadEngineOutcome.PartialSuccess,
+                existingFiles,
+                totalOutputBytes,
+                totalOutputBytes,
+                averageSpeed,
+                error.Code,
+                $"部分项目下载成功：{error.Message}",
+                existingFiles.Length,
+                Math.Max(1, reportedErrors));
+        }
+
+        (string Code, string Message) failure = ClassifyError(processResult);
+        return DownloadEngineResult.Failed(failure.Code, failure.Message);
+    }
+
+    private async Task<ResolvedTools> ResolveToolsAsync(CancellationToken cancellationToken)
+    {
+        DependencyResolutionResult ytDlp = await RequireAsync("yt-dlp", cancellationToken).ConfigureAwait(false);
+        DependencyResolutionResult ffmpeg = await RequireAsync("ffmpeg", cancellationToken).ConfigureAwait(false);
+        DependencyResolutionResult deno = await RequireAsync("deno", cancellationToken).ConfigureAwait(false);
+        return new ResolvedTools(ytDlp.ExecutablePath!, ffmpeg.ExecutablePath!, deno.ExecutablePath!);
+    }
+
+    private async Task<DependencyResolutionResult> RequireAsync(string id, CancellationToken cancellationToken)
+    {
+        DependencyResolutionResult result = await _dependencies.ResolveAsync(id, cancellationToken).ConfigureAwait(false);
+        if (!result.Found)
+        {
+            throw new FileNotFoundException(result.Message ?? $"缺少依赖：{id}。");
+        }
+
+        return result;
+    }
+
+    private List<string> BuildDownloadArguments(
+        DownloadTask task,
+        ResolvedTools tools,
+        AppSettings settings,
+        string saveFolder,
+        IReadOnlyList<string> cookieArguments)
+    {
+        List<string> arguments = BuildCommonArguments(tools, cookieArguments);
+        arguments.Add("--newline");
+        arguments.Add("--progress");
+        arguments.Add("--continue");
+        arguments.Add("--part");
+        arguments.Add("--progress-template");
+        arguments.Add(ProgressTemplate);
+        arguments.Add("--progress-template");
+        arguments.Add("postprocess:" + YtDlpProgressParser.PostProcessPrefix + "%(progress.status)s");
+        arguments.Add("--print");
+        arguments.Add("after_move:" + YtDlpProgressParser.OutputFilePrefix + "%(filepath)s");
+        arguments.Add("--windows-filenames");
+        arguments.Add("--trim-filenames");
+        arguments.Add("200");
+        arguments.Add("--paths");
+        arguments.Add(saveFolder);
+        arguments.Add("--output");
+        string stableOutputStem = EscapeOutputTemplateLiteral(task.GetCommittedOutputStem());
+        arguments.Add(task.DownloadPlaylist
+            ? stableOutputStem + " [%(id)s].%(ext)s"
+            : stableOutputStem + ".%(ext)s");
+        arguments.Add(task.DownloadPlaylist ? "--yes-playlist" : "--no-playlist");
+
+        AddFormatArguments(arguments, task, settings);
+        AddOptionalArguments(arguments, task, settings);
+
+        arguments.Add("--");
+        arguments.Add(task.Url);
+        return arguments;
+    }
+
+    private static List<string> BuildCommonArguments(
+        ResolvedTools tools,
+        IReadOnlyList<string> cookieArguments)
+    {
+        List<string> arguments = new()
+        {
+            "--no-config",
+            "--encoding", "utf-8",
+            "--ffmpeg-location", Path.GetDirectoryName(tools.FFmpeg)!,
+            "--js-runtimes", $"deno:{tools.Deno}"
+        };
+        arguments.AddRange(cookieArguments);
+        return arguments;
+    }
+
+    private static void AddFormatArguments(List<string> arguments, DownloadTask task, AppSettings settings)
+    {
+        string selected = task.SelectedFormat.Trim();
+        if (!string.IsNullOrWhiteSpace(selected))
+        {
+            arguments.Add("--format");
+            arguments.Add(selected);
+            return;
+        }
+
+        switch (task.DownloadMode)
+        {
+            case DownloadMode.AudioOnly:
+                arguments.AddRange(new[]
+                {
+                    "--format", "bestaudio/best",
+                    "--extract-audio",
+                    "--audio-format", NormalizeAudioFormat(task.PreferredAudioFormat, settings.PreferredAudioFormat)
+                });
+                break;
+
+            case DownloadMode.BestCompatible:
+                arguments.AddRange(new[]
+                {
+                    "--format", "best[ext=mp4]/best",
+                    "--merge-output-format", "mp4"
+                });
+                break;
+
+            default:
+                string resolution = NormalizeResolution(task.PreferredResolution, settings.PreferredResolution);
+                string selector = resolution == "best"
+                    ? "bestvideo+bestaudio/best"
+                    : $"bestvideo[height<={resolution}]+bestaudio/best[height<={resolution}]";
+                arguments.AddRange(new[] { "--format", selector });
+                string container = NormalizeContainer(task.PreferredContainer, settings.PreferredVideoContainer);
+                arguments.AddRange(new[] { "--merge-output-format", container });
+                if (settings.ForceMp4 && container == "mp4")
+                {
+                    arguments.AddRange(new[] { "--remux-video", "mp4" });
+                }
+
+                break;
+        }
+    }
+
+    private void AddOptionalArguments(List<string> arguments, DownloadTask task, AppSettings settings)
+    {
+        int fragments = Math.Clamp(settings.FragmentThreads, 1, 32);
+        arguments.AddRange(new[] { "--concurrent-fragments", fragments.ToString(CultureInfo.InvariantCulture) });
+
+        if (task.DownloadSubtitles || settings.DownloadSubtitle)
+        {
+            arguments.Add("--write-subs");
+            string languages = string.IsNullOrWhiteSpace(task.SubtitleLanguages)
+                ? settings.SubtitleLanguages
+                : task.SubtitleLanguages;
+            if (!string.IsNullOrWhiteSpace(languages))
+            {
+                arguments.AddRange(new[] { "--sub-langs", languages });
+            }
+        }
+
+        if (task.DownloadThumbnail || settings.DownloadThumbnail)
+        {
+            arguments.Add("--write-thumbnail");
+        }
+
+        if (settings.UseDownloadArchive)
+        {
+            Directory.CreateDirectory(_paths.ArchivesDirectory);
+            arguments.AddRange(new[] { "--download-archive", Path.Combine(_paths.ArchivesDirectory, "downloads.txt") });
+        }
+    }
+
+    private static string EscapeOutputTemplateLiteral(string value) =>
+        value.Replace("%", "%%", StringComparison.Ordinal);
+
+    private static string NormalizeResolution(string primary, string fallback)
+    {
+        string value = string.IsNullOrWhiteSpace(primary) ? fallback : primary;
+        value = value.Trim().ToLowerInvariant().Replace("p", string.Empty, StringComparison.Ordinal);
+        return value == "best" || int.TryParse(value, out int height) && height is >= 144 and <= 4320
+            ? value
+            : "best";
+    }
+
+    private static string NormalizeContainer(string primary, string fallback)
+    {
+        string value = (string.IsNullOrWhiteSpace(primary) ? fallback : primary).Trim().ToLowerInvariant();
+        return value is "mp4" or "mkv" or "webm" ? value : "mp4";
+    }
+
+    private static string NormalizeAudioFormat(string primary, string fallback)
+    {
+        string value = (string.IsNullOrWhiteSpace(primary) ? fallback : primary).Trim().ToLowerInvariant();
+        return value is "mp3" or "m4a" or "opus" or "flac" or "wav" or "aac" ? value : "mp3";
+    }
+
+    private static MediaInfo ParseMediaInfo(string json)
+    {
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement root = document.RootElement;
+        string title = ReadString(root, "title") ?? "未命名媒体";
+        string? uploader = ReadString(root, "uploader") ?? ReadString(root, "channel");
+        string? thumbnail = ReadString(root, "thumbnail");
+        double? durationSeconds = ReadDouble(root, "duration");
+        bool isPlaylist = string.Equals(ReadString(root, "_type"), "playlist", StringComparison.OrdinalIgnoreCase);
+        int? playlistCount = ReadInt(root, "playlist_count");
+
+        List<MediaFormatInfo> formats = new();
+        if (root.TryGetProperty("formats", out JsonElement formatArray) && formatArray.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement format in formatArray.EnumerateArray())
+            {
+                formats.Add(new MediaFormatInfo(
+                    ReadString(format, "format_id") ?? string.Empty,
+                    ReadString(format, "format") ?? ReadString(format, "format_note") ?? string.Empty,
+                    ReadString(format, "ext"),
+                    ReadInt(format, "width"),
+                    ReadInt(format, "height"),
+                    ReadDouble(format, "fps"),
+                    ReadString(format, "vcodec"),
+                    ReadString(format, "acodec"),
+                    ReadLong(format, "filesize") ?? ReadLong(format, "filesize_approx"),
+                    ReadDouble(format, "tbr")));
+            }
+        }
+
+        return new MediaInfo(
+            title,
+            uploader,
+            durationSeconds is > 0 ? TimeSpan.FromSeconds(durationSeconds.Value) : null,
+            thumbnail,
+            isPlaylist,
+            playlistCount,
+            formats);
+    }
+
+    private static (string Code, string Message) ClassifyError(ProcessResult result)
+    {
+        string detail = SensitiveDataRedactor.Redact(
+            string.IsNullOrWhiteSpace(result.StandardError) ? result.StartError ?? "yt-dlp 执行失败。" : result.StandardError);
+        string lower = detail.ToLowerInvariant();
+        if (result.TimedOut)
+        {
+            return ("timeout", "yt-dlp 执行超时。");
+        }
+
+        if (lower.Contains("login") || lower.Contains("sign in") || lower.Contains("cookies"))
+        {
+            return ("authentication_required", "站点要求登录或 Cookie 无效。请确认您有访问权限并重新配置 Cookie。");
+        }
+
+        if (lower.Contains("geo") || lower.Contains("not available in your country"))
+        {
+            return ("region_restricted", "内容受地区限制；应用不会绕过该限制。");
+        }
+
+        if (lower.Contains("private video") || lower.Contains("members-only") || lower.Contains("paid"))
+        {
+            return ("access_restricted", "内容受访问控制保护；请仅下载您有权访问的内容。");
+        }
+
+        if (lower.Contains("requested format") || lower.Contains("format is not available"))
+        {
+            return ("format_unavailable", "所选格式不可用，请重新获取格式列表并选择其他格式。");
+        }
+
+        if (lower.Contains("unable to download") || lower.Contains("network") || lower.Contains("timed out"))
+        {
+            return ("network", "网络请求失败，请检查连接后重试。技术详情：" + LastMeaningfulLine(detail));
+        }
+
+        return ("yt_dlp_failed", "yt-dlp 下载失败：" + LastMeaningfulLine(detail));
+    }
+
+    private static string LastMeaningfulLine(string value) =>
+        value.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .LastOrDefault() ?? "未知错误";
+
+    private static long SumFileSizes(IEnumerable<string> files)
+    {
+        long total = 0;
+        foreach (string file in files)
+        {
+            try
+            {
+                total = checked(total + new FileInfo(file).Length);
+            }
+            catch (Exception) when (total >= 0)
+            {
+                return total;
+            }
+        }
+
+        return total;
+    }
+
+    private static string? ReadString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static int? ReadInt(JsonElement element, string name) =>
+        element.TryGetProperty(name, out JsonElement value) &&
+        value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt32(out int result)
+            ? result
+            : null;
+
+    private static long? ReadLong(JsonElement element, string name) =>
+        element.TryGetProperty(name, out JsonElement value) &&
+        value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt64(out long result)
+            ? result
+            : null;
+
+    private static double? ReadDouble(JsonElement element, string name) =>
+        element.TryGetProperty(name, out JsonElement value) &&
+        value.ValueKind == JsonValueKind.Number &&
+        value.TryGetDouble(out double result)
+            ? result
+            : null;
+
+    private sealed record ResolvedTools(string YtDlp, string FFmpeg, string Deno);
+}

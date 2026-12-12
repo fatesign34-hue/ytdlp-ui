@@ -1,0 +1,52 @@
+# Architecture
+
+## Composition and startup
+
+`App.xaml` has no `StartupUri`. `App.OnStartup` creates the composition root in `App/ApplicationServices.cs`, initializes paths, logging, settings/history/statistics, registers global exception handlers, acquires a per-user single-instance mutex and then displays `MainWindow`. `MainWindow` performs an asynchronous dependency status check; missing tools open the dependency manager without preventing the application shell from loading.
+
+The project deliberately uses a small manual composition root instead of adding a runtime dependency-injection package. Interfaces still define testable service boundaries and can be moved to a container later without changing consumers.
+
+```mermaid
+flowchart LR
+  App["App startup"] --> Paths["IApplicationPathService"]
+  App --> Persistence["settings/history/statistics"]
+  App --> Dependencies["dependency resolver + installer"]
+  App --> Queue["IDownloadQueueService"]
+  Queue --> Engines["yt-dlp / direct HTTPS / aria2"]
+  Engines --> Runner["IProcessRunner"]
+  Engines --> Post["FFmpeg media processor"]
+  Queue --> Recorder["history + statistics recorder"]
+  Queue --> VM["MainWindowViewModel"]
+  VM --> Views["WPF views"]
+```
+
+## Boundaries
+
+- `Services/Paths`: separates installation, configuration, state, logs, cache, tools, temp and downloads.
+- `Persistence`: versioned UTF-8 JSON, cross-process semaphore, same-volume temporary files, backups, corruption recovery and atomic replacement.
+- `Logging`: asynchronous channel-backed rolling logs and centralized sensitive-data redaction.
+- `Processes`: one safe process executor for yt-dlp, FFmpeg, ffprobe and aria2; arguments are a list, both pipes are drained concurrently, cancellation kills the process tree.
+- `Services/Dependencies`: fixed local manifest, trusted URL policy, retrying HTTPS transfer, SHA-256, PE architecture, Authenticode observation, safe archive extraction, version validation, transactional install and rollback.
+- `Downloads`: explicit task state machine, dynamic concurrency gate, cancellable channel queue, engines, structured parsers and FFmpeg post-processing.
+- `Services/History` and `Services/Statistics`: exact task timestamps/output paths and once-per-attempt cumulative metrics.
+- `ViewModels` and `Views`: commands and presentation are separated from the queue and dependency services; long-running work is asynchronous.
+
+## Task lifecycle
+
+The coordinator is the only component that commits terminal state:
+
+`Created → Queued → Resolving → WaitingForDependency | Downloading ↔ Paused → PostProcessing → Completed | Failed | Cancelled`
+
+Failed/cancelled tasks may return to `Queued` through retry. Engines return a structured `DownloadEngineResult`; they do not independently mark a task complete. A `(TaskId, RetryCount)` key ensures a terminal notification and statistics/history record happen once per attempt.
+
+`YtDlpDownloadEngine` reports `SupportsPause = true` and implements soft pause. A pause request cancels the current yt-dlp invocation, `ProcessRunner` terminates the owned process tree, and the queue preserves `.part` files, the committed output stem and displayed progress. Resume requeues the same `DownloadTask`, reuses that stem, passes yt-dlp `--continue`/`--part`, and skips repeated metadata preflight once a download has started. This is restart-based continuation, not operating-system process suspension; pause is rejected during FFmpeg post-processing.
+
+`DirectHttpDownloadEngine` and `Aria2DownloadEngine` continue to report `SupportsPause = false`. Their UI pause action remains disabled rather than presenting cancellation/retry as a completed pause.
+
+For file-based Cookie authentication, `CookieArgumentProvider` treats the configured path as a read-only source. Each metadata or download invocation receives a unique working copy below `%LocalAppData%\IDM_UltraV3Pro\Temp\Cookies`; the lease cleans its owned directory in `DisposeAsync`, while stale owned directories are removed on later provider startup. Browser Cookie mode keeps its existing `--cookies-from-browser` behavior.
+
+## Data and threading
+
+`DownloadTask` captures the creating synchronization context and marshals property notifications to it. The queue uses `Channel<DownloadTask>` with tracked worker tasks and a dynamic concurrency gate. Settings changes update the gate and invalidate dependency caches immediately. Application shutdown completes the channel, cancels queued/running tasks, kills owned process trees, drains terminal activity and flushes logs.
+
+Logs and process captures are bounded. Task logs cap retained text; file logs roll at a size limit and expire by retention policy. Events are raised outside persistence locks where practical.

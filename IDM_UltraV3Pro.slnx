@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="IDM_UltraV3Pro.csproj" />
+  <Folder Name="/tests/">
+    <Project Path="tests/IDM_UltraV3Pro.FakeTool/IDM_UltraV3Pro.FakeTool.csproj" />
+    <Project Path="tests/IDM_UltraV3Pro.Tests/IDM_UltraV3Pro.Tests.csproj" />
+  </Folder>
+</Solution>
