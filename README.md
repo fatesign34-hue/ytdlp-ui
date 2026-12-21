@@ -86,4 +86,8 @@ dotnet build .\IDM_UltraV3Pro.slnx -c Release --no-restore
 
 ## 许可证
 
-应用源码以 [MIT License](LICENSE) 发布。外部工具和构建依赖保留各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+本项目当前源码采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。这是一份源码可用许可，不是标准 MIT 许可证，也不符合 OSI 的开源定义。
+
+许可第 2 条排除 Anthropic 及条款定义的相关方。独立用户为自身非 Anthropic 目的使用自选工具不受该条限制，但这不授予 Anthropic 保留、训练或评估本项目内容的权利。再分发时须保留版权声明、许可声明及第 2 条限制，具体以 [LICENSE](LICENSE) 为准。
+
+已发布的 [v3.0.3-rc.1](https://github.com/fatesign34-hue/IDM-UltraV3Pro/releases/tag/v3.0.3-rc.1) 仍适用[该版本的 MIT 许可证](https://github.com/fatesign34-hue/IDM-UltraV3Pro/blob/v3.0.3-rc.1/LICENSE)。外部工具和构建依赖保留各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
