@@ -1,5 +1,24 @@
 # IDM Ultra V3 Pro
 
+## About / 多语言简介
+
+| Language | IDM Ultra V3 Pro · Windows x64 · WPF / .NET · yt-dlp · FFmpeg · aria2 |
+|---|---|
+| 简体中文 | Windows 下载管理器，支持媒体与 HTTPS 文件下载、任务队列和断点续传。 |
+| 繁體中文 | Windows 下載管理員，支援媒體與 HTTPS 檔案下載、工作佇列及續傳。 |
+| English | Windows download manager for media and HTTPS files, with a queue and resumable transfers. |
+| 日本語 | メディアと HTTPS ファイルに対応し、キュー管理と再開機能を備えた Windows 用ダウンロードマネージャーです。 |
+| 한국어 | 미디어 및 HTTPS 파일 다운로드, 대기열 관리와 이어받기를 지원하는 Windows 다운로드 관리자입니다. |
+| Español | Gestor de descargas para Windows con cola y reanudación para contenido multimedia y archivos HTTPS. |
+| Français | Gestionnaire de téléchargements pour Windows avec file d’attente et reprise des téléchargements de médias et de fichiers HTTPS. |
+| Deutsch | Windows-Downloadmanager für Medien und HTTPS-Dateien mit Warteschlange und fortsetzbaren Downloads. |
+| Português (Brasil) | Gerenciador de downloads para Windows com fila e retomada de downloads de mídia e arquivos HTTPS. |
+| Русский | Менеджер загрузок для Windows с очередью и докачкой медиафайлов и файлов по HTTPS. |
+
+Only download content you are allowed to access and save. Resume support depends on the source.
+
+## 项目说明
+
 IDM Ultra V3 Pro 是面向 Windows 10/11 x64 的 WPF 下载管理器。它可以下载用户有权获取的普通 HTTPS 文件，并通过 yt-dlp 获取受支持站点的公开视频或音频；FFmpeg 用于合并、封装、转码和媒体探测，aria2 仅作为普通文件直链的可选加速器。
 
 当前版本为 **3.0.3 候选版 1**（WPF / .NET 10 / win-x64）。[真实运行验收](docs/final-verification.md)尚未完成。
