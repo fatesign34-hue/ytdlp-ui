@@ -3,7 +3,9 @@ using System.Windows.Threading;
 using IDM_UltraV3Pro.AppServices;
 using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Logging;
+using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Views;
+using Microsoft.Win32;
 
 namespace IDM_UltraV3Pro;
 
@@ -21,6 +23,7 @@ public partial class App : Application
         try
         {
             Services = await ApplicationServices.CreateAsync().ConfigureAwait(true);
+            UiText.Current.Apply(Services.Settings.Current.UiLanguage);
             RegisterGlobalExceptionHandlers();
 
             _singleInstance = SingleInstanceGuard.Acquire();
@@ -36,6 +39,9 @@ public partial class App : Application
             }
 
             Services.Logging.Information("Startup", "Application services initialized.");
+            ApplicationPalette.Apply(this, Services.Settings.Current.Appearance);
+            Services.Settings.SettingsChanged += OnSettingsChanged;
+            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
             MainWindow window = new();
             MainWindow = window;
@@ -55,6 +61,27 @@ public partial class App : Application
         }
     }
 
+    private void OnSettingsChanged(object? sender, AppSettings settings) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            UiText.Current.Apply(settings.UiLanguage);
+            ApplicationPalette.Apply(this, settings.Appearance);
+        });
+
+    private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs args)
+    {
+        if (Services?.Settings.Current.Appearance == "system")
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (Services?.Settings.Current.Appearance == "system")
+                {
+                    ApplicationPalette.Apply(this, "system");
+                }
+            });
+        }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         try
@@ -62,6 +89,8 @@ public partial class App : Application
             Services?.Logging.Information("Shutdown", "Application shutdown started.");
             if (Services is not null)
             {
+                SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+                Services.Settings.SettingsChanged -= OnSettingsChanged;
                 Services.DisposeAsync().AsTask().GetAwaiter().GetResult();
             }
         }

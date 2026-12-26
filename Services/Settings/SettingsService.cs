@@ -314,6 +314,8 @@ public sealed class SettingsService : ISettingsService
         settings.PreferredVideoContainer = settings.PreferredVideoContainer.Trim().ToLowerInvariant();
         settings.PreferredAudioFormat = settings.PreferredAudioFormat.Trim().ToLowerInvariant();
         settings.SubtitleLanguages = settings.SubtitleLanguages.Trim();
+        settings.Appearance = settings.Appearance is "light" or "system" ? settings.Appearance : "dark";
+        settings.UiLanguage = Infrastructure.UiText.Normalize(settings.UiLanguage);
         settings.BrowserCookieSource = settings.BrowserCookieSource.Trim().ToLowerInvariant();
         return settings;
     }

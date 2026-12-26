@@ -11,6 +11,21 @@ internal sealed class OutputStemReservation
     private readonly Dictionary<string, Dictionary<string, Guid>> _reservedByDirectory =
         new(StringComparer.OrdinalIgnoreCase);
 
+    public string Preview(string folder, string title, CancellationToken cancellationToken)
+    {
+        string directory = NormalizeDirectory(folder);
+        string stem = SanitizeStem(title);
+        HashSet<string> taken;
+        lock (_syncRoot)
+        {
+            taken = _reservedByDirectory.TryGetValue(directory, out var reservations)
+                ? new(reservations.Keys, StringComparer.OrdinalIgnoreCase)
+                : new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        return FindAvailable(directory, stem, taken.Contains, cancellationToken);
+    }
+
     public string Commit(DownloadTask task)
     {
         ArgumentNullException.ThrowIfNull(task);
@@ -21,10 +36,7 @@ internal sealed class OutputStemReservation
         }
 
         string directory = NormalizeDirectory(task.SaveFolder);
-        string requestedStem = FileNameSanitizer.Sanitize(
-            task.Title,
-            fallback: "download",
-            maximumLength: MaximumStemLength);
+        string requestedStem = SanitizeStem(task.RequestedOutputStem ?? task.Title);
 
         lock (_syncRoot)
         {
@@ -39,16 +51,25 @@ internal sealed class OutputStemReservation
                 _reservedByDirectory.Add(directory, reservations);
             }
 
-            for (int index = 1; index <= MaximumCollisionIndex; index++)
-            {
-                string candidate = AddCollisionSuffix(requestedStem, index);
-                if (reservations.ContainsKey(candidate) || HasExistingOutput(directory, candidate))
-                {
-                    continue;
-                }
+            string candidate = FindAvailable(directory, requestedStem, reservations.ContainsKey, CancellationToken.None);
+            reservations.Add(candidate, task.Id);
+            return task.CommitOutputStem(candidate);
+        }
+    }
 
-                reservations.Add(candidate, task.Id);
-                return task.CommitOutputStem(candidate);
+    internal static string SanitizeStem(string name) =>
+        FileNameSanitizer.Sanitize(name, fallback: "download", maximumLength: MaximumStemLength);
+
+    private static string FindAvailable(
+        string directory, string stem, Func<string, bool> reserved, CancellationToken cancellationToken)
+    {
+        for (int index = 1; index <= MaximumCollisionIndex; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string candidate = AddCollisionSuffix(stem, index);
+            if (!reserved(candidate) && !HasExistingOutput(directory, candidate, cancellationToken))
+            {
+                return candidate;
             }
         }
 
@@ -58,7 +79,7 @@ internal sealed class OutputStemReservation
     private static string NormalizeDirectory(string directory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        return Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
     }
 
     private static string AddCollisionSuffix(string stem, int index)
@@ -70,13 +91,11 @@ internal sealed class OutputStemReservation
 
         string suffix = $" ({index})";
         int maximumBaseLength = MaximumStemLength - suffix.Length;
-        string shortened = stem.Length <= maximumBaseLength
-            ? stem
-            : stem[..maximumBaseLength].TrimEnd('.', ' ');
+        string shortened = FileNameSanitizer.Truncate(stem, maximumBaseLength);
         return shortened + suffix;
     }
 
-    private static bool HasExistingOutput(string directory, string stem)
+    private static bool HasExistingOutput(string directory, string stem, CancellationToken cancellationToken)
     {
         if (!Directory.Exists(directory))
         {
@@ -85,6 +104,7 @@ internal sealed class OutputStemReservation
 
         foreach (string path in Directory.EnumerateFileSystemEntries(directory))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string name = Path.GetFileName(path);
             if (name.Equals(stem, StringComparison.OrdinalIgnoreCase) ||
                 name.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase))

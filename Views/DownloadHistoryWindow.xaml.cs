@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.Windows;
 using IDM_UltraV3Pro.Downloads;
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Services.History;
 
@@ -13,11 +13,16 @@ public partial class DownloadHistoryWindow : Window
     private readonly IHistoryService _history;
 
     public DownloadHistoryWindow()
+        : this(App.Services?.History ?? throw new InvalidOperationException("History service is unavailable."))
+    {
+    }
+
+    internal DownloadHistoryWindow(IHistoryService history)
     {
         InitializeComponent();
-        _history = App.Services?.History ?? throw new InvalidOperationException("History service is unavailable.");
+        _history = history;
         HistoryGrid.ItemsSource = _items;
-        StatusFilterBox.ItemsSource = new[] { "全部", "Completed", "PartialSuccess", "Failed", "Cancelled" };
+        StatusFilterBox.ItemsSource = new[] { "All", "Completed", "PartialSuccess", "Failed", "Cancelled" };
         StatusFilterBox.SelectedIndex = 0;
         Loaded += (_, _) => LoadHistory();
         Closed += (_, _) => _history.Changed -= OnHistoryChanged;
@@ -35,7 +40,7 @@ public partial class DownloadHistoryWindow : Window
     private void LoadHistory()
     {
         string? status = StatusFilterBox.SelectedItem as string;
-        if (status == "全部")
+        if (status == "All")
         {
             status = null;
         }
@@ -47,32 +52,17 @@ public partial class DownloadHistoryWindow : Window
         }
     }
 
-    private void OpenFile_Click(object sender, RoutedEventArgs e)
-    {
-        if (Selected() is { } item && File.Exists(item.FilePath))
-        {
-            Process.Start(new ProcessStartInfo(item.FilePath) { UseShellExecute = true });
-        }
-        else
-        {
-            MessageBox.Show("输出文件已不存在。", "下载历史", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
+    private static string? ExistingOutput(DownloadHistoryItem item) =>
+        File.Exists(item.FilePath) ? item.FilePath : item.OutputFiles.FirstOrDefault(File.Exists);
+
+    private void OpenFile_Click(object sender, RoutedEventArgs e) =>
+        OutputLauncher.Open(Selected() is { } item ? ExistingOutput(item) : null, folder: false);
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
         DownloadHistoryItem? item = Selected();
-        string? folder = item is null
-            ? null
-            : !string.IsNullOrWhiteSpace(item.FilePath) ? Path.GetDirectoryName(item.FilePath) : item.SaveFolder;
-        if (!string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder))
-        {
-            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
-        }
-        else
-        {
-            MessageBox.Show("目录已不存在。", "下载历史", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        string? path = item == null ? null : ExistingOutput(item) ?? item.FilePath;
+        OutputLauncher.Open(string.IsNullOrWhiteSpace(path) ? item?.SaveFolder : Path.GetDirectoryName(path), folder: true);
     }
 
     private async void Redownload_Click(object sender, RoutedEventArgs e)
@@ -80,13 +70,13 @@ public partial class DownloadHistoryWindow : Window
         DownloadHistoryItem? item = Selected();
         if (item is null)
         {
-            MessageBox.Show("请选择记录。", "重新下载", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(UiText.Get("SelectRecord"), UiText.Get("Again"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         if (!UrlValidator.TryValidateHttps(item.Url, out _, out string error))
         {
-            MessageBox.Show(error, "重新下载", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(error, UiText.Get("Again"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -104,7 +94,7 @@ public partial class DownloadHistoryWindow : Window
             PreferredAudioFormat = settings.PreferredAudioFormat
         };
         await App.Services.DownloadQueue.EnqueueAsync(task);
-        MessageBox.Show("任务已重新加入队列。", "重新下载", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(UiText.Get("Added"), UiText.Get("Again"), MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void CopyUrl_Click(object sender, RoutedEventArgs e)
@@ -126,8 +116,8 @@ public partial class DownloadHistoryWindow : Window
     private async void Clear_Click(object sender, RoutedEventArgs e)
     {
         if (MessageBox.Show(
-                "只清空历史记录，不会删除任何下载文件。是否继续？",
-                "清空历史",
+                UiText.Get("ClearQuestion"),
+                UiText.Get("ClearHistory"),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) == MessageBoxResult.Yes)
         {

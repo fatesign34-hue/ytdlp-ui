@@ -35,12 +35,9 @@ if (-not (Test-Path -LiteralPath $installerScript -PathType Leaf)) {
 }
 
 $arguments = @($installerScript)
-$chineseLanguageFile = Join-Path (Split-Path -Parent $compiler) 'Languages\ChineseSimplified.isl'
-if (Test-Path -LiteralPath $chineseLanguageFile -PathType Leaf) {
-    $arguments = @('/DChineseLanguageAvailable=1') + $arguments
-}
-else {
-    Write-Warning 'ChineseSimplified.isl was not found; standard installer messages will use English.'
+$chineseLanguageFile = Join-Path $projectRoot 'installer\ChineseSimplified.isl'
+if (-not (Test-Path -LiteralPath $chineseLanguageFile -PathType Leaf)) {
+    throw 'Missing installer language file: installer\ChineseSimplified.isl'
 }
 
 if (-not [string]::IsNullOrWhiteSpace($SignToolName)) {
@@ -53,7 +50,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }
 
-$installer = Join-Path $projectRoot 'artifacts\installer\IDM_UltraV3Pro_Setup_3.0.3.exe'
+$installer = Join-Path $projectRoot 'artifacts\installer\IDM_UltraV3Pro_Setup_3.1.0.exe'
 if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
     throw "Installer output was not produced: $installer"
 }

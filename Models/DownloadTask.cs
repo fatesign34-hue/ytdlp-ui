@@ -44,9 +44,21 @@ public sealed class DownloadTask : INotifyPropertyChanged, IDisposable
     public DownloadTask()
     {
         _synchronizationContext = SynchronizationContext.Current;
+        AttemptId = Id;
     }
 
     public Guid Id { get; } = Guid.NewGuid();
+
+    // Keep first attempts compatible with existing statistics. A resume is not a retry.
+    internal Guid AttemptId { get; private set; }
+
+    internal DownloadAttempt CaptureAttempt()
+    {
+        lock (_stateSync)
+        {
+            return new DownloadAttempt(this);
+        }
+    }
 
     public string Url
     {
@@ -200,6 +212,18 @@ public sealed class DownloadTask : INotifyPropertyChanged, IDisposable
 
     public bool DownloadThumbnail { get; set; }
 
+    // Preview choices override global defaults only for this task, including retries.
+    internal bool UsePreviewOptions { get; set; }
+
+    internal bool AutomaticSubtitles { get; set; }
+
+    internal bool IsSingleMediaPreview { get; set; }
+
+    internal MediaPreset Preset { get; set; }
+
+    // The title is metadata, not the user's optional file name. Commit only when the queue starts.
+    internal string? RequestedOutputStem { get; set; }
+
     public DateTimeOffset CreatedAt { get; } = DateTimeOffset.Now;
 
     public DateTimeOffset? StartedAt { get; private set; }
@@ -266,6 +290,7 @@ public sealed class DownloadTask : INotifyPropertyChanged, IDisposable
                 }
 
                 RetryCount++;
+                AttemptId = Guid.NewGuid();
                 OnPropertyChanged(nameof(RetryCount));
                 _cancellation.Dispose();
                 _cancellation = new CancellationTokenSource();

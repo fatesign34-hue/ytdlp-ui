@@ -13,9 +13,11 @@
     <Authors>IDM Ultra V3 Pro contributors</Authors>
     <Description>A secure, user-scoped Windows download manager powered by yt-dlp, FFmpeg, and optional aria2.</Description>
     <Copyright>Copyright © 2026 IDM Ultra V3 Pro contributors</Copyright>
-    <Version>3.0.3</Version>
-    <AssemblyVersion>3.0.3.0</AssemblyVersion>
-    <FileVersion>3.0.3.0</FileVersion>
+    <Version>3.1.0</Version>
+    <InformationalVersion>3.1.0-rc.1</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <AssemblyVersion>3.1.0.0</AssemblyVersion>
+    <FileVersion>3.1.0.0</FileVersion>
     <ApplicationIcon>Resources\IDM_UltraV3Pro.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests\**</DefaultItemExcludes>
@@ -29,9 +31,12 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
     <Optimize>true</Optimize>
+    <!-- Keep generated file-local type identities independent of the checkout directory. -->
+    <PathMap>$(MSBuildProjectDirectory)=/_/IDM_UltraV3Pro</PathMap>
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Resources\Locales\*.json" WithCulture="false" LogicalName="IDM.Locales.%(Filename).json" />
     <None Update="Resources\dependencies.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('Resources\dependencies.json')" />
     <None Update="LICENSE" CopyToPublishDirectory="PreserveNewest" />
     <None Update="THIRD_PARTY_NOTICES.md" CopyToPublishDirectory="PreserveNewest" />

@@ -13,6 +13,11 @@ public interface IHistoryService
 
     IReadOnlyList<DownloadHistoryItem> Search(string? keyword, string? status = null);
 
+    Task RecordAttemptAsync(
+        DownloadAttempt task,
+        DownloadEngineResult? result,
+        CancellationToken cancellationToken = default);
+
     Task RecordAsync(
         DownloadTask task,
         DownloadEngineResult? result,

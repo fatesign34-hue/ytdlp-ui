@@ -29,9 +29,9 @@ public static class FileNameSanitizer
             value = fallback;
         }
 
-        string stem = Path.GetFileNameWithoutExtension(value);
         string extension = Path.GetExtension(value);
-        if (ReservedNames.Contains(stem))
+        // Windows treats even e.g. CON.demo.mp4 as a device name.
+        if (ReservedNames.Contains(value.Split('.', 2)[0].TrimEnd()))
         {
             value = "_" + value;
         }
@@ -40,17 +40,36 @@ public static class FileNameSanitizer
         {
             int extensionLength = Math.Min(extension.Length, 16);
             string safeExtension = extensionLength > 0 ? extension[^extensionLength..] : string.Empty;
-            value = value[..Math.Max(1, maximumLength - safeExtension.Length)].TrimEnd('.', ' ') + safeExtension;
+            if (safeExtension.Length > 0 && char.IsLowSurrogate(safeExtension[0]))
+            {
+                safeExtension = safeExtension[1..];
+            }
+
+            value = Truncate(value, Math.Max(1, maximumLength - safeExtension.Length)) + safeExtension;
         }
 
         return value;
     }
 
+    internal static string Truncate(string value, int length)
+    {
+        int end = Math.Min(length, value.Length);
+        if (end > 0 && char.IsHighSurrogate(value[end - 1]))
+        {
+            end--;
+        }
+
+        return value[..end].TrimEnd('.', ' ');
+    }
+
     public static string GetNonConflictingPath(string directory, string fileName)
     {
+        static bool Available(string path) =>
+            !Path.Exists(path) && !Path.Exists(path + ".part") && !Path.Exists(path + ".aria2");
+
         string safeName = Sanitize(fileName);
         string candidate = Path.Combine(directory, safeName);
-        if (!File.Exists(candidate) && !Directory.Exists(candidate))
+        if (Available(candidate))
         {
             return candidate;
         }
@@ -60,7 +79,7 @@ public static class FileNameSanitizer
         for (int index = 1; index <= 9999; index++)
         {
             candidate = Path.Combine(directory, $"{stem} ({index}){extension}");
-            if (!File.Exists(candidate) && !Directory.Exists(candidate))
+            if (Available(candidate))
             {
                 return candidate;
             }

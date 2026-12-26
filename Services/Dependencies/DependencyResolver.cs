@@ -30,7 +30,8 @@ public sealed class DependencyResolver : IDependencyResolver, IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executableId);
-        if (_cache.TryGetValue(executableId, out DependencyResolutionResult? cached) && cached.Found)
+        if (_cache.TryGetValue(executableId, out DependencyResolutionResult? cached) && cached.Found
+            && File.Exists(cached.ExecutablePath))
         {
             return cached;
         }
@@ -114,6 +115,12 @@ public sealed class DependencyResolver : IDependencyResolver, IDisposable
     }
 
     public void Invalidate() => _cache.Clear();
+
+    internal void UseVerifiedFallback(DependencyResolutionResult configured, DependencyResolutionResult managed)
+    {
+        // Never repopulate the cache if settings changed while the tool was being checked.
+        _cache.TryUpdate(configured.ExecutableId, managed, configured);
+    }
 
     public void Dispose()
     {

@@ -2,9 +2,11 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Models.Dependencies;
 using IDM_UltraV3Pro.Services.Settings;
+using IDM_UltraV3Pro.ViewModels;
 using Microsoft.Win32;
 
 namespace IDM_UltraV3Pro.Views;
@@ -15,18 +17,22 @@ public partial class SettingsWindow : Window
     private AppSettings _settings;
 
     public SettingsWindow()
+        : this(App.Services?.Settings ?? throw new InvalidOperationException("Settings service is unavailable."))
+    {
+    }
+
+    internal SettingsWindow(ISettingsService settingsService)
     {
         InitializeComponent();
-
-        _settingsService = App.Services?.Settings
-            ?? throw new InvalidOperationException("Settings service is unavailable.");
-
+        _settingsService = settingsService;
         _settings = _settingsService.Current;
 
         DefaultModeBox.ItemsSource = Enum.GetValues<DownloadMode>();
-        ResolutionBox.ItemsSource = new[] { "best", "2160", "1440", "1080", "720", "480", "360" };
-        VideoContainerBox.ItemsSource = new[] { "mp4", "mkv", "webm" };
-        AudioFormatBox.ItemsSource = new[] { "mp3", "m4a", "opus", "flac", "wav" };
+        ResolutionBox.ItemsSource = MediaOptions.Resolutions;
+        VideoContainerBox.ItemsSource = MediaOptions.VideoContainers;
+        AudioFormatBox.ItemsSource = MediaOptions.AudioFormats;
+        LanguageBox.ItemsSource = UiText.Languages.Prepend(new UiText.Choice("system", UiText.Get("System")));
+        AppearanceBox.ItemsSource = new[] { UiText.Get("Dark"), UiText.Get("Light"), UiText.Get("System") };
         ClipboardBehaviorBox.ItemsSource = Enum.GetValues<ClipboardBehavior>();
         BrowserComboBox.ItemsSource = new[]
         {
@@ -47,6 +53,7 @@ public partial class SettingsWindow : Window
     private void LoadSettings()
     {
         DownloadPathBox.Text = _settings.DownloadPath;
+        LanguageBox.SelectedValue = UiText.Normalize(_settings.UiLanguage);
         DefaultModeBox.SelectedItem = _settings.DefaultDownloadMode;
         ResolutionBox.SelectedItem = _settings.PreferredResolution;
         VideoContainerBox.SelectedItem = _settings.PreferredVideoContainer;
@@ -77,6 +84,7 @@ public partial class SettingsWindow : Window
         Aria2Box.Text = _settings.Aria2Path;
         DenoBox.Text = _settings.JavaScriptRuntimePath;
         DebugModeBox.IsChecked = _settings.DebugMode;
+        AppearanceBox.SelectedIndex = _settings.Appearance switch { "light" => 1, "system" => 2, _ => 0 };
     }
 
     private async void Save_Click(object sender, RoutedEventArgs e)
@@ -92,7 +100,7 @@ public partial class SettingsWindow : Window
             {
                 MessageBox.Show(
                     validation.ToDisplayMessage(),
-                    "设置无效",
+                    UiText.Get("SettingsInvalid"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
 
@@ -106,7 +114,7 @@ public partial class SettingsWindow : Window
         {
             MessageBox.Show(
                 exception.Message,
-                "数值设置无效",
+                UiText.Get("SettingsInvalid"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
 
@@ -122,7 +130,7 @@ public partial class SettingsWindow : Window
 
             MessageBox.Show(
                 exception.Message,
-                "保存设置失败",
+                UiText.Get("SettingsSaveFail"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
@@ -135,9 +143,10 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private AppSettings ReadSettingsFromControls()
+    internal AppSettings ReadSettingsFromControls()
     {
         AppSettings candidate = _settings.Clone();
+        candidate.UiLanguage = UiText.Normalize(LanguageBox.SelectedValue as string);
 
         candidate.DownloadPath = DownloadPathBox.Text.Trim();
         candidate.DefaultDownloadMode = DefaultModeBox.SelectedItem is DownloadMode mode
@@ -149,19 +158,19 @@ public partial class SettingsWindow : Window
 
         candidate.MaxConcurrentDownloads = ParseNumber(
             ConcurrencyBox,
-            "最大并发下载",
+            UiText.Get("Concurrency"),
             minimum: 1,
             maximum: 16);
 
         candidate.FragmentThreads = ParseNumber(
             FragmentThreadBox,
-            "视频分片并发",
+            UiText.Get("Fragments"),
             minimum: 1,
             maximum: 32);
 
         candidate.Aria2Connections = ParseNumber(
             Aria2ConnectionBox,
-            "aria2 连接数",
+            UiText.Get("AriaLinks"),
             minimum: 1,
             maximum: 16);
 
@@ -179,7 +188,7 @@ public partial class SettingsWindow : Window
             : ClipboardBehavior.FillOnly;
         candidate.ClipboardDeduplicationSeconds = ParseNumber(
             ClipboardDedupBox,
-            "剪贴板去重时间",
+            UiText.Get("Dedup"),
             minimum: 30,
             maximum: 3600);
 
@@ -193,6 +202,7 @@ public partial class SettingsWindow : Window
         candidate.Aria2Path = Aria2Box.Text.Trim();
         candidate.JavaScriptRuntimePath = DenoBox.Text.Trim();
         candidate.DebugMode = DebugModeBox.IsChecked == true;
+        candidate.Appearance = AppearanceBox.SelectedIndex switch { 1 => "light", 2 => "system", _ => "dark" };
 
         return candidate;
     }
@@ -213,14 +223,14 @@ public partial class SettingsWindow : Window
         {
             throw new NumericSettingInputException(
                 textBox,
-                $"{displayName}必须是整数。");
+                UiText.Format("Number", displayName));
         }
 
         if (value < minimum || value > maximum)
         {
             throw new NumericSettingInputException(
                 textBox,
-                $"{displayName}必须在 {minimum} 到 {maximum} 之间。");
+                UiText.Format("Limits", displayName, minimum, maximum));
         }
 
         return value;
@@ -402,7 +412,7 @@ public partial class SettingsWindow : Window
         }
 
         throw new InvalidOperationException(
-            "未知的数值设置控件。");
+            UiText.Get("SettingsInvalid"));
     }
 
     private static bool CanApplyTextReplacement(
@@ -432,7 +442,7 @@ public partial class SettingsWindow : Window
     {
         OpenFolderDialog dialog = new()
         {
-            Title = "选择默认下载目录",
+            Title = UiText.Get("ChooseFolder"),
             InitialDirectory = Directory.Exists(DownloadPathBox.Text)
                 ? DownloadPathBox.Text
                 : null
@@ -449,7 +459,7 @@ public partial class SettingsWindow : Window
         RoutedEventArgs e) =>
         BrowseExecutableOrFile(
             CookieBox,
-            "Cookie 文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*");
+            "Cookie (*.txt)|*.txt|*.*|*.*");
 
     private void BrowseYtDlp_Click(
         object sender,
@@ -478,7 +488,7 @@ public partial class SettingsWindow : Window
 
     private void BrowseExecutableOrFile(
         TextBox target,
-        string filter = "可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*")
+        string filter = "EXE (*.exe)|*.exe|*.*|*.*")
     {
         OpenFileDialog dialog = new()
         {
@@ -536,7 +546,7 @@ public partial class SettingsWindow : Window
     {
         OpenFileDialog dialog = new()
         {
-            Filter = "JSON 设置文件 (*.json)|*.json",
+            Filter = "JSON (*.json)|*.json",
             CheckFileExists = true
         };
 
@@ -554,7 +564,7 @@ public partial class SettingsWindow : Window
             {
                 MessageBox.Show(
                     result.ToDisplayMessage(),
-                    "导入失败",
+                    UiText.Get("ImportFail"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
 
@@ -568,7 +578,7 @@ public partial class SettingsWindow : Window
         {
             MessageBox.Show(
                 exception.Message,
-                "导入失败",
+                UiText.Get("ImportFail"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
@@ -580,7 +590,7 @@ public partial class SettingsWindow : Window
     {
         SaveFileDialog dialog = new()
         {
-            Filter = "JSON 设置文件 (*.json)|*.json",
+            Filter = "JSON (*.json)|*.json",
             FileName = "IDM_UltraV3Pro-settings.json"
         };
 
@@ -595,8 +605,8 @@ public partial class SettingsWindow : Window
         RoutedEventArgs e)
     {
         if (MessageBox.Show(
-                "恢复安全默认设置？",
-                "恢复默认",
+                UiText.Get("DefaultQuestion"),
+                UiText.Get("ResetDefaults"),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question)
             != MessageBoxResult.Yes)

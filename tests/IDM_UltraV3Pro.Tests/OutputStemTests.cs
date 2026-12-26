@@ -56,6 +56,28 @@ public sealed class OutputStemTests
     }
 
     [TestMethod]
+    public async Task EditedNameSurvivesPauseAndResumeWithoutAnotherPreflight()
+    {
+        using TestDirectory directory = new();
+        PauseResumeStemEngine engine = new("original title");
+        await using var queue = CreateQueue(directory.Root, engine, concurrency: 1);
+        using var task = CreateTask(directory.Root, 10);
+        task.RequestedOutputStem = "My clip";
+        await queue.EnqueueAsync(task);
+        await engine.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await File.WriteAllTextAsync(directory.Combine("My clip.mp4.part"), "partial");
+        Assert.IsTrue((await queue.PauseAsync(task)).Succeeded);
+        Assert.IsTrue((await queue.ResumeAsync(task)).Succeeded);
+        await engine.SecondStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        engine.Release.TrySetResult(true);
+        await TestWait.UntilAsync(() => task.IsCompleted);
+        Assert.AreEqual(1, engine.MetadataCalls);
+        CollectionAssert.AreEqual(new[] { "My clip", "My clip" }, engine.StartedStems.ToArray());
+        Assert.AreEqual("original title", task.Title);
+        Assert.AreEqual(0, task.RetryCount);
+    }
+
+    [TestMethod]
     public async Task RetryAfterDownloadStartedKeepsCommittedStem()
     {
         using TestDirectory directory = new();

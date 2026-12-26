@@ -3,7 +3,7 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
     [ValidateRange(1, 100000)]
-    [int]$MinimumExpectedTests = 79,
+    [int]$MinimumExpectedTests = 179,
     [switch]$NoRestore,
     [switch]$NoBuild
 )
@@ -15,7 +15,8 @@ $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $solution = Join-Path $projectRoot 'IDM_UltraV3Pro.slnx'
 $testExecutable = Join-Path $projectRoot "artifacts\bin\IDM_UltraV3Pro.Tests\$Configuration\net10.0-windows\IDM_UltraV3Pro.Tests.exe"
 
-$resultDirectory = Join-Path $projectRoot "artifacts\test-results\$Configuration"
+$runId = [Guid]::NewGuid().ToString('N')
+$resultDirectory = Join-Path $projectRoot "artifacts\test-results\$Configuration\$runId"
 New-Item -ItemType Directory -Path $resultDirectory -Force | Out-Null
 
 if (-not $NoBuild) {
@@ -49,4 +50,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "Microsoft Testing Platform failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "Tests completed with a minimum expected count of $MinimumExpectedTests."
+$reports = @(Get-ChildItem -LiteralPath $resultDirectory -File -Filter '*.trx')
+if ($reports.Count -ne 1) { throw 'Expected exactly one fresh test report.' }
+[xml]$report = Get-Content -Raw -LiteralPath $reports[0].FullName
+$counts = $report.TestRun.ResultSummary.Counters
+if ([int]$counts.total -lt $MinimumExpectedTests -or [int]$counts.passed -ne [int]$counts.total -or
+    [int]$counts.failed -ne 0 -or [int]$counts.notExecuted -ne 0) {
+    throw "Not all discovered tests passed. See $($reports[0].FullName)"
+}
+Write-Host "Verified $($counts.passed)/$($counts.total) tests in $($reports[0].FullName)."

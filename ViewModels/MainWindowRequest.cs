@@ -6,5 +6,6 @@ public enum MainWindowRequest
     Statistics,
     Dependencies,
     Settings,
-    Logs
+    Logs,
+    CookieSettings
 }

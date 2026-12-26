@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using IDM_UltraV3Pro.Infrastructure;
 
 namespace IDM_UltraV3Pro.Models;
 
@@ -51,5 +52,5 @@ public sealed class DownloadHistoryItem
         : OutputFiles.Any(File.Exists);
 
     [JsonIgnore]
-    public string FileState => FileExists ? "可用" : "文件不存在";
+    public string FileState => FileExists ? UiText.Get("Available") : UiText.Get("MissingFile");
 }

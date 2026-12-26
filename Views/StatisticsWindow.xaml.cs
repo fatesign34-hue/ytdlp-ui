@@ -1,4 +1,5 @@
 using System.Windows;
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Services.Statistics;
 
@@ -54,7 +55,7 @@ public partial class StatisticsWindow : Window
 
     private async void Reset_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show("确定清空全部统计数据？", "重置统计", MessageBoxButton.YesNo, MessageBoxImage.Warning)
+        if (MessageBox.Show(UiText.Get("ResetQuestion"), UiText.Get("ResetStats"), MessageBoxButton.YesNo, MessageBoxImage.Warning)
             != MessageBoxResult.Yes)
         {
             return;

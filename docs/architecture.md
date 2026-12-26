@@ -1,5 +1,28 @@
 # Architecture
 
+## 3.1.0 download center
+
+`TaskListViewModel` filters a local WPF view; it does not mutate queue order or task lifetime.
+`ApplicationPalette` switches a top-level resource dictionary so open windows update in place.
+Quick download still enters the existing queue directly. For a single-media preview the same
+unqueued task receives metadata, then `MediaSelectionViewModel` applies the chosen streams and
+optional outputs only on confirmation. The queue can consume this preflight once within five
+minutes if the link and settings revision are unchanged. Retries recheck metadata; soft resume
+retains its independent skip path. Filename preview is advisory: the queue checks collisions
+again when it reserves a stem, and only the final engine result determines the saved path.
+
+The main window translates a session-only `MediaPreset` into mode and output parameters.
+Quick downloads use bounded selectors or sorting preferences, while explicit stream IDs
+from the picker take precedence. `StreamRecommendation` ranks only selectable formats in
+the active filters. It respects the height ceiling, avoids incompatible WebM pairs, and
+weighs included audio, codecs, frame rate and combined transfer size. A manual choice
+can differ from the recommendation; an empty match cannot be submitted.
+
+The picker debounces name edits and rejects stale checks. `RequestedOutputStem` is a
+sanitized preference, not the collision-resolved preview. The queue checks again at
+commit, retaining its original reservation across retry and soft resume. Neither the
+media title nor the engine's final path is inferred from this text field.
+
 ## Composition and startup
 
 `App.xaml` has no `StartupUri`. `App.OnStartup` creates the composition root in `App/ApplicationServices.cs`, initializes paths, logging, settings/history/statistics, registers global exception handlers, acquires a per-user single-instance mutex and then displays `MainWindow`. `MainWindow` performs an asynchronous dependency status check; missing tools open the dependency manager without preventing the application shell from loading.
@@ -37,7 +60,7 @@ The coordinator is the only component that commits terminal state:
 
 `Created → Queued → Resolving → WaitingForDependency | Downloading ↔ Paused → PostProcessing → Completed | Failed | Cancelled`
 
-Failed/cancelled tasks may return to `Queued` through retry. Engines return a structured `DownloadEngineResult`; they do not independently mark a task complete. A `(TaskId, RetryCount)` key ensures a terminal notification and statistics/history record happen once per attempt.
+Failed/cancelled tasks may return to `Queued` through retry. Engines return a structured `DownloadEngineResult`; they do not independently mark a task complete. The queue emits one terminal event per `(TaskId, RetryCount)`. The recorder captures an immutable `DownloadAttempt` before enqueueing the write. Statistics keep the original task ID for the first attempt and a separate ID on retry; pause/resume shares the same attempt. Existing history and statistics files need no migration.
 
 `YtDlpDownloadEngine` reports `SupportsPause = true` and implements soft pause. A pause request cancels the current yt-dlp invocation, `ProcessRunner` terminates the owned process tree, and the queue preserves `.part` files, the committed output stem and displayed progress. Resume requeues the same `DownloadTask`, reuses that stem, passes yt-dlp `--continue`/`--part`, and skips repeated metadata preflight once a download has started. This is restart-based continuation, not operating-system process suspension; pause is rejected during FFmpeg post-processing.
 
@@ -47,6 +70,6 @@ For file-based Cookie authentication, `CookieArgumentProvider` treats the config
 
 ## Data and threading
 
-`DownloadTask` captures the creating synchronization context and marshals property notifications to it. The queue uses `Channel<DownloadTask>` with tracked worker tasks and a dynamic concurrency gate. Settings changes update the gate and invalidate dependency caches immediately. Application shutdown completes the channel, cancels queued/running tasks, kills owned process trees, drains terminal activity and flushes logs.
+`DownloadTask` captures the creating synchronization context and marshals property notifications to it. The queue uses `Channel<QueuedDownload>` with tracked workers and a dynamic concurrency gate. Each entry captures its attempt ID and cancellation token, so stale entries cannot remove a retry from the waiting count. Settings changes update the gate and invalidate dependency caches immediately. Application shutdown completes the channel, cancels queued/running tasks, kills owned process trees, drains terminal activity and flushes logs.
 
 Logs and process captures are bounded. Task logs cap retained text; file logs roll at a size limit and expire by retention policy. Events are raised outside persistence locks where practical.

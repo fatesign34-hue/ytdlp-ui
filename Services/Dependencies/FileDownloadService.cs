@@ -10,9 +10,10 @@ namespace IDM_UltraV3Pro.Services.Dependencies;
 public sealed class FileDownloadService : IFileDownloadService, IDisposable
 {
     private const int MaximumRedirects = 5;
-    private const int MaximumAttempts = 3;
+    private const int MaximumAttempts = 5;
     private const long MaximumDownloadBytes = 512L * 1024 * 1024;
-    private static readonly TimeSpan AttemptTimeout = TimeSpan.FromMinutes(15);
+    private readonly TimeSpan _idleTimeout;
+    private readonly TimeSpan _retryDelay;
 
     private readonly HttpClient _httpClient;
     private readonly TrustedDownloadSourcePolicy _sourcePolicy;
@@ -20,19 +21,24 @@ public sealed class FileDownloadService : IFileDownloadService, IDisposable
     private bool _disposed;
 
     public FileDownloadService(TrustedDownloadSourcePolicy sourcePolicy, ILoggingService logging)
-    {
-        _sourcePolicy = sourcePolicy;
-        _logging = logging;
-
-        SocketsHttpHandler handler = new()
+        : this(sourcePolicy, logging, new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(20),
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             UseCookies = false
-        };
+        }, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(2))
+    {
+    }
 
+    internal FileDownloadService(TrustedDownloadSourcePolicy sourcePolicy, ILoggingService logging,
+        HttpMessageHandler handler, TimeSpan idleTimeout, TimeSpan retryDelay)
+    {
+        _sourcePolicy = sourcePolicy;
+        _logging = logging;
+        _idleTimeout = idleTimeout;
+        _retryDelay = retryDelay;
         _httpClient = new HttpClient(handler)
         {
             Timeout = Timeout.InfiniteTimeSpan
@@ -41,13 +47,35 @@ public sealed class FileDownloadService : IFileDownloadService, IDisposable
             new ProductInfoHeaderValue("IDM-Ultra-V3-Pro", ApplicationVersion.Product));
     }
 
-    public async Task<FileDownloadResult> DownloadAsync(
+    public Task<FileDownloadResult> DownloadAsync(
         Uri source,
         string partialDestinationPath,
         long? expectedLength,
         IProgress<DependencyInstallProgress>? progress,
         string dependencyId,
+        CancellationToken cancellationToken = default) =>
+        TransferAsync(source, partialDestinationPath, expectedLength, progress, dependencyId, null, cancellationToken);
+
+    public Task<FileDownloadResult> DownloadPackageAsync(
+        DependencyDescriptor descriptor,
+        string partialDestinationPath,
+        string cacheDirectory,
+        IProgress<DependencyInstallProgress>? progress,
         CancellationToken cancellationToken = default)
+    {
+        DependencyCheckpoint.CheckPath(cacheDirectory);
+        return TransferAsync(descriptor.DownloadUri, partialDestinationPath, descriptor.ExpectedSizeBytes,
+            progress, descriptor.Id, new DependencyCheckpoint(descriptor, cacheDirectory), cancellationToken);
+    }
+
+    private async Task<FileDownloadResult> TransferAsync(
+        Uri source,
+        string partialDestinationPath,
+        long? expectedLength,
+        IProgress<DependencyInstallProgress>? progress,
+        string dependencyId,
+        DependencyCheckpoint? checkpoint,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_sourcePolicy.IsAllowedInitialUri(source))
@@ -57,113 +85,205 @@ public sealed class FileDownloadService : IFileDownloadService, IDisposable
 
         string destination = Path.GetFullPath(partialDestinationPath);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        Exception? lastException = null;
-
-        for (int attempt = 1; attempt <= MaximumAttempts; attempt++)
+        FileStream? output = null;
+        bool completed = false;
+        int attempt = 0;
+        EntityTagHeaderValue? tag = null;
+        try
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            try
+            if (expectedLength is <= 0 or > MaximumDownloadBytes)
             {
-                using CancellationTokenSource timeoutSource = new(AttemptTimeout);
-                using CancellationTokenSource linkedSource = CancellationTokenSource.CreateLinkedTokenSource(
-                    cancellationToken,
-                    timeoutSource.Token);
-
-                using HttpResponseMessage response = await SendWithValidatedRedirectsAsync(source, linkedSource.Token)
-                    .ConfigureAwait(false);
-
-                if (IsTransient(response.StatusCode))
-                {
-                    throw new TransientDownloadException($"Server returned HTTP {(int)response.StatusCode}.");
-                }
-
-                response.EnsureSuccessStatusCode();
-                long? contentLength = response.Content.Headers.ContentLength;
-                long? effectiveExpectedLength = expectedLength ?? contentLength;
-
-                if (expectedLength.HasValue && contentLength.HasValue && expectedLength.Value != contentLength.Value)
-                {
-                    throw new InvalidDataException(
-                        $"Content-Length mismatch. Manifest={expectedLength.Value}, server={contentLength.Value}.");
-                }
-
-                if (effectiveExpectedLength > MaximumDownloadBytes)
-                {
-                    throw new InvalidDataException("The dependency package exceeds the 512 MiB safety limit.");
-                }
-
-                long bytesWritten = await CopyResponseAsync(
-                        response,
-                        destination,
-                        effectiveExpectedLength,
-                        progress,
-                        dependencyId,
-                        linkedSource.Token)
-                    .ConfigureAwait(false);
-
-                if (effectiveExpectedLength.HasValue && bytesWritten != effectiveExpectedLength.Value)
-                {
-                    throw new EndOfStreamException(
-                        $"Downloaded length mismatch. Expected={effectiveExpectedLength.Value}, actual={bytesWritten}.");
-                }
-
-                return new FileDownloadResult(
-                    true,
-                    false,
-                    destination,
-                    bytesWritten,
-                    effectiveExpectedLength,
-                    attempt,
-                    null);
+                return Failure("LENGTH_MISMATCH", UiText.Get("ToolLength"));
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+
+            output = new FileStream(destination, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true);
+            if (checkpoint != null)
             {
-                DeletePartialFile(destination);
-                return new FileDownloadResult(false, true, destination, 0, expectedLength, attempt, "Download cancelled.");
+                tag = await checkpoint.RestoreAsync(output, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception exception) when (IsRetryable(exception) && attempt < MaximumAttempts)
+
+            while (true)
             {
-                lastException = exception;
-                DeletePartialFile(destination);
-                TimeSpan delay = TimeSpan.FromSeconds(Math.Pow(2, attempt - 1));
-                _logging.Warning(
-                    "DependencyDownload",
-                    $"Download attempt {attempt} for '{dependencyId}' failed; retrying in {delay.TotalSeconds:0} second(s).",
-                    exception);
-                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                int hop = 0;
+                bool reading = false;
+                TimeSpan? retryAfter = null;
+                try
+                {
+                    attempt++;
+                    long offset = output.Position;
+                    using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    idle.CancelAfter(_idleTimeout);
+                    using var response = await SendWithValidatedRedirectsAsync(source, offset, tag, n => hop = n, idle.Token)
+                        .ConfigureAwait(false);
+
+                    if (offset > 0 && response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+                    {
+                        // A 416 is not proof we have the whole file. Drop the prefix and request a full response once.
+                        output.SetLength(0);
+                        tag = null;
+                        if (attempt < MaximumAttempts)
+                        {
+                            continue;
+                        }
+                    }
+
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        var after = response.Headers.RetryAfter;
+                        retryAfter = after?.Delta ?? (after?.Date - DateTimeOffset.UtcNow);
+                        throw new HttpRequestException(null, null, response.StatusCode);
+                    }
+
+                    long? total = ValidateResponse(response, offset, expectedLength, tag);
+                    if (response.StatusCode == HttpStatusCode.OK)
+                    {
+                        output.SetLength(0);
+                        tag = null;
+                    }
+
+                    if (response.Headers.ETag is { IsWeak: false, Tag: not "*" } strong)
+                    {
+                        tag = strong;
+                    }
+
+                    reading = true;
+                    long written = await CopyResponseAsync(response, output, total, progress, dependencyId, idle)
+                        .ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (total.HasValue && total.Value != written)
+                    {
+                        throw new EndOfStreamException();
+                    }
+
+                    completed = true;
+                    return new FileDownloadResult(true, false, destination, written, total, attempt, null);
+                }
+                catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+                {
+                    var failure = DependencyTransferFailure.Classify(error, reading);
+                    string details = $"{dependencyId} {failure.Code} attempt={attempt}/{MaximumAttempts} hop={hop} bytes={output.Position}";
+                    if (failure.Retryable && (expectedLength == null || output.Position >= expectedLength || (tag == null && checkpoint == null)))
+                    {
+                        output.SetLength(0);
+                        tag = null;
+                    }
+
+                    if (!failure.Retryable || attempt == MaximumAttempts || retryAfter > TimeSpan.FromMinutes(1))
+                    {
+                        _logging.Error("DependencyDownload", details);
+                        if (failure.Retryable && checkpoint != null)
+                        {
+                            await checkpoint.SaveAsync(output, tag, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        return Failure(failure.Code, failure.Message);
+                    }
+
+                    _logging.Warning("DependencyDownload", details);
+                    TimeSpan delay = _retryDelay * Math.Pow(2, attempt - 1);
+                    if (retryAfter > delay)
+                    {
+                        delay = retryAfter.Value;
+                    }
+
+                    progress?.Report(new DependencyInstallProgress(dependencyId, DependencyInstallStage.Downloading,
+                        output.Position, expectedLength, expectedLength > 0 ? 100d * output.Position / expectedLength : 0,
+                        $"{UiText.Get("Retry")} {attempt + 1}/{MaximumAttempts} · {failure.Code} · {delay.TotalSeconds:0}s"));
+                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                }
             }
-            catch (Exception exception)
+        }
+        catch (Exception error) when (cancellationToken.IsCancellationRequested || error is IOException or UnauthorizedAccessException or TransferRejectedException)
+        {
+            if (cancellationToken.IsCancellationRequested)
             {
-                lastException = exception;
-                break;
+                return new FileDownloadResult(false, true, destination, 0, expectedLength, attempt, UiText.Get("Cancelled"));
+            }
+
+            var failure = DependencyTransferFailure.Classify(error, false);
+            _logging.Error("DependencyDownload", $"{dependencyId} {failure.Code} {error.GetType().Name}");
+            return Failure(failure.Code, failure.Message);
+        }
+        finally
+        {
+            if (output != null)
+            {
+                await output.DisposeAsync().ConfigureAwait(false);
+                if (!completed)
+                {
+                    DeletePartialFile(destination);
+                }
             }
         }
 
-        DeletePartialFile(destination);
-        string error = SensitiveDataRedactor.Redact(lastException?.Message ?? "Dependency download failed.");
-        _logging.Error("DependencyDownload", $"Download failed for '{dependencyId}': {error}", lastException);
-        return new FileDownloadResult(false, false, destination, 0, expectedLength, MaximumAttempts, error);
+        FileDownloadResult Failure(string code, string message) =>
+            new(false, false, destination, 0, expectedLength, Math.Max(1, attempt), message) { ErrorCode = code };
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (!_disposed)
         {
-            return;
+            _disposed = true;
+            _httpClient.Dispose();
         }
-
-        _disposed = true;
-        _httpClient.Dispose();
     }
 
-    private async Task<HttpResponseMessage> SendWithValidatedRedirectsAsync(Uri initialUri, CancellationToken cancellationToken)
+    private static long? ValidateResponse(HttpResponseMessage response, long offset, long? expected,
+        EntityTagHeaderValue? original)
+    {
+        var headers = response.Content.Headers;
+        if (headers.ContentEncoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new TransferRejectedException("INVALID_ENCODING", "ToolLength");
+        }
+
+        long? length = headers.ContentLength;
+        if (response.StatusCode == HttpStatusCode.PartialContent)
+        {
+            var range = headers.ContentRange;
+            if (offset <= 0 || expected == null || range == null ||
+                !string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase) ||
+                range.From != offset || range.To != expected - 1 || range.Length != expected ||
+                (length.HasValue && length != expected - offset) ||
+                (original != null && response.Headers.ETag is { } actual && !original.Equals(actual)))
+            {
+                throw new TransferRejectedException("INVALID_RANGE", "ToolRange");
+            }
+
+            return expected;
+        }
+
+        if (response.StatusCode != HttpStatusCode.OK || headers.Contains("Content-Range") ||
+            length > MaximumDownloadBytes || (expected.HasValue && length.HasValue && expected != length))
+        {
+            throw new TransferRejectedException("LENGTH_MISMATCH", "ToolLength");
+        }
+
+        return expected ?? length;
+    }
+
+    private async Task<HttpResponseMessage> SendWithValidatedRedirectsAsync(Uri initialUri, long offset,
+        EntityTagHeaderValue? tag, Action<int> reportHop, CancellationToken cancellationToken)
     {
         Uri current = initialUri;
 
         for (int redirect = 0; redirect <= MaximumRedirects; redirect++)
         {
             using HttpRequestMessage request = new(HttpMethod.Get, current);
+            reportHop(redirect);
+            request.Headers.AcceptEncoding.ParseAdd("identity");
+            if (offset > 0)
+            {
+                request.Headers.Range = new RangeHeaderValue(offset, null);
+                if (tag != null)
+                {
+                    request.Headers.IfRange = new RangeConditionHeaderValue(tag);
+                }
+            }
+
             HttpResponseMessage response = await _httpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
@@ -179,54 +299,55 @@ public sealed class FileDownloadService : IFileDownloadService, IDisposable
             response.Dispose();
             if (location is null)
             {
-                throw new HttpRequestException("Redirect response did not include a Location header.");
+                throw new TransferRejectedException("REDIRECT_REJECTED", "ToolRedirect");
             }
 
             Uri next = location.IsAbsoluteUri ? location : new Uri(current, location);
             if (!_sourcePolicy.IsAllowedRedirectUri(next))
             {
-                throw new InvalidOperationException("A dependency download redirect left the fixed allowlist.");
+                throw new TransferRejectedException("REDIRECT_REJECTED", "ToolRedirect");
             }
 
             current = next;
         }
 
-        throw new HttpRequestException($"Dependency download exceeded {MaximumRedirects} redirects.");
+        throw new TransferRejectedException("REDIRECT_REJECTED", "ToolRedirect");
     }
 
-    private static async Task<long> CopyResponseAsync(
+    private async Task<long> CopyResponseAsync(
         HttpResponseMessage response,
-        string destination,
+        FileStream output,
         long? totalBytes,
         IProgress<DependencyInstallProgress>? progress,
         string dependencyId,
-        CancellationToken cancellationToken)
+        CancellationTokenSource idle)
     {
+        CancellationToken cancellationToken = idle.Token;
         await using Stream input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await using FileStream output = new(
-            destination,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            81920,
-            FileOptions.Asynchronous | FileOptions.WriteThrough);
-
         byte[] buffer = new byte[81920];
-        long totalWritten = 0;
-        long lastReported = 0;
+        long totalWritten = output.Position;
+        long lastReported = totalWritten;
+        if (totalWritten > 0)
+        {
+            progress?.Report(new DependencyInstallProgress(dependencyId, DependencyInstallStage.Downloading,
+                totalWritten, totalBytes, totalWritten * 100d / totalBytes, UiText.Get("Resume")));
+        }
 
         while (true)
         {
+            // Measure network silence, not the duration of a healthy large transfer.
+            idle.CancelAfter(_idleTimeout);
             int read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            idle.CancelAfter(Timeout.InfiniteTimeSpan);
             if (read == 0)
             {
                 break;
             }
 
             totalWritten += read;
-            if (totalWritten > MaximumDownloadBytes)
+            if (totalWritten > totalBytes || totalWritten > MaximumDownloadBytes)
             {
-                throw new InvalidDataException("The dependency package exceeded the 512 MiB safety limit.");
+                throw new TransferRejectedException("LENGTH_MISMATCH", "ToolLength");
             }
 
             await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
@@ -241,7 +362,7 @@ public sealed class FileDownloadService : IFileDownloadService, IDisposable
                     totalWritten,
                     totalBytes,
                     percentage,
-                    "正在下载并验证传输长度…"));
+                    string.Empty));
             }
         }
 
@@ -258,18 +379,7 @@ public sealed class FileDownloadService : IFileDownloadService, IDisposable
             or HttpStatusCode.PermanentRedirect;
     }
 
-    private static bool IsTransient(HttpStatusCode statusCode)
-    {
-        return statusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
-               || (int)statusCode >= 500;
-    }
-
-    private static bool IsRetryable(Exception exception)
-    {
-        return exception is HttpRequestException or IOException or TransientDownloadException or TaskCanceledException;
-    }
-
-    private static void DeletePartialFile(string destination)
+    private void DeletePartialFile(string destination)
     {
         try
         {
@@ -278,19 +388,9 @@ public sealed class FileDownloadService : IFileDownloadService, IDisposable
                 File.Delete(destination);
             }
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
-
-    private sealed class TransientDownloadException : Exception
-    {
-        public TransientDownloadException(string message)
-            : base(message)
-        {
+            _logging.Warning("DependencyDownload", "Could not clean the temporary package.", exception);
         }
     }
 }

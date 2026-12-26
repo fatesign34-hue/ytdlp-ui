@@ -97,8 +97,17 @@ public sealed class HistoryService : IHistoryService
             .ToArray();
     }
 
-    public async Task RecordAsync(
+    public Task RecordAsync(
         DownloadTask task,
+        DownloadEngineResult? result,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        return RecordAttemptAsync(task.CaptureAttempt(), result, cancellationToken);
+    }
+
+    public async Task RecordAttemptAsync(
+        DownloadAttempt task,
         DownloadEngineResult? result,
         CancellationToken cancellationToken = default)
     {
@@ -215,7 +224,7 @@ public sealed class HistoryService : IHistoryService
         }
     }
 
-    private static DownloadHistoryItem CreateItem(DownloadTask task, DownloadEngineResult? result)
+    private static DownloadHistoryItem CreateItem(DownloadAttempt task, DownloadEngineResult? result)
     {
         string[] outputs = task.OutputFiles.Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
         long bytes = SumFileSizes(outputs);

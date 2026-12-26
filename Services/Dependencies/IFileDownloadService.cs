@@ -11,4 +11,13 @@ public interface IFileDownloadService
         IProgress<DependencyInstallProgress>? progress,
         string dependencyId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Only the installer supplies a vetted descriptor, private staging path and managed cache.</summary>
+    Task<FileDownloadResult> DownloadPackageAsync(
+        DependencyDescriptor descriptor,
+        string partialDestinationPath,
+        string cacheDirectory,
+        IProgress<DependencyInstallProgress>? progress,
+        CancellationToken cancellationToken = default) =>
+        DownloadAsync(descriptor.DownloadUri, partialDestinationPath, descriptor.ExpectedSizeBytes, progress, descriptor.Id, cancellationToken);
 }

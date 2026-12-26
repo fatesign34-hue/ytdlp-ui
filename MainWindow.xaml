@@ -1,644 +1,441 @@
 <Window x:Class="IDM_UltraV3Pro.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:i="clr-namespace:IDM_UltraV3Pro.Infrastructure"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:automation="clr-namespace:System.Windows.Automation;assembly=PresentationCore"
-        Title="IDM Ultra V3 Pro"
-        Background="{StaticResource CanvasBrush}"
-        Foreground="{StaticResource TextBrush}"
-        MinHeight="720"
-        MinWidth="1080"
-        Height="860"
-        Width="1480"
-        WindowStartupLocation="CenterScreen"
-        UseLayoutRounding="True"
-        SnapsToDevicePixels="True">
+        Background="{DynamicResource CanvasBrush}"
+        Foreground="{DynamicResource TextBrush}" FontSize="13" FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"
+        MinHeight="480" MinWidth="960" Height="760" Width="1220"
+        i:WindowWorkArea.Enabled="True"
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True" SnapsToDevicePixels="True">
+  <Window.Resources>
+    <Style x:Key="CompactAction" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+      <Setter Property="MinWidth" Value="64"/>
+      <Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="MinHeight" Value="28"/>
+    </Style>
+    <Style x:Key="Navigation" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Margin" Value="0"/>
+      <Setter Property="Padding" Value="10,6"/>
+    </Style>
+    <Style x:Key="FilterTab" TargetType="ListBoxItem">
+      <Setter Property="Padding" Value="7,8"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Tab" Padding="{TemplateBinding Padding}" BorderBrush="Transparent" BorderThickness="0,0,0,2">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="Label" Text="{i:LocalValue Key}" Foreground="{DynamicResource MutedTextBrush}"/>
+                <TextBlock Margin="6,0,0,0" FontFamily="Consolas" Foreground="{Binding Foreground, ElementName=Label}"
+                           Text="{Binding Count}" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Tab" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Tab" Property="Background" Value="{DynamicResource PanelRaisedBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
 
-    <Grid Margin="22">
-
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-
-        <Grid Grid.Row="0"
-              Margin="0,0,0,18">
-
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <StackPanel>
-
-                <TextBlock FontSize="27"
-                           FontWeight="SemiBold"
-                           Text="传输控制台"/>
-
-                <TextBlock Margin="1,4,0,0"
-                           Foreground="{StaticResource MutedTextBrush}"
-                           Text="安全解析、下载与后处理 · 仅用于您有权保存的内容"/>
-
+  <Grid Margin="22,14,22,12">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,14">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button Content="{i:Loc History}" Style="{StaticResource Navigation}" Command="{Binding OpenHistoryCommand}"/>
+        <Button Content="{i:Loc Stats}" Style="{StaticResource Navigation}" Command="{Binding OpenStatisticsCommand}"/>
+        <Button Content="{i:Loc Logs}" Style="{StaticResource Navigation}" Command="{Binding OpenLogsCommand}"/>
+        <Button Content="{i:Loc Tools}" Style="{StaticResource Navigation}" Command="{Binding OpenDependenciesCommand}"/>
+        <Button Content="{i:Loc Settings}" Style="{StaticResource Navigation}" Command="{Binding OpenSettingsCommand}"/>
+      </StackPanel>
+      <DockPanel>
+        <TextBlock Text="&#xE896;" FontFamily="Segoe MDL2 Assets" FontSize="22"
+                   Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+        <TextBlock Text="{i:Loc Downloads}" FontSize="23" FontWeight="SemiBold" Margin="11,0,16,0"/>
+        <TextBlock Text="{Binding DependencySummary}" ToolTip="{Binding DependencySummary}" TextTrimming="CharacterEllipsis"
+                   Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+      </DockPanel>
+    </DockPanel>
+    <Border Grid.Row="1" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="2,0,0,0"
+            Visibility="{Binding HasDependencyIssue, Converter={StaticResource BooleanToVisibilityConverter}}"
+            Background="{DynamicResource PanelBrush}" Padding="12,5" Margin="0,0,0,10">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="{i:Loc CheckTools}" Style="{StaticResource QuietButton}" Margin="0"
+                Command="{Binding OpenDependenciesCommand}"/>
+        <TextBlock Text="{i:Loc ToolsUnavailable}" VerticalAlignment="Center"
+                   Foreground="{DynamicResource WarningBrush}"/>
+      </DockPanel>
+    </Border>
+    <Border Grid.Row="2" Background="{DynamicResource PanelBrush}" Padding="14"
+            CornerRadius="7" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
+      <StackPanel>
+        <DockPanel>
+          <Button DockPanel.Dock="Right" MinWidth="110" Margin="0" Style="{StaticResource PrimaryButton}"
+                  Command="{Binding AddUrlCommand}" Content="{i:Loc Quick}" AutomationProperties.Name="{i:Loc Quick}"/>
+          <Grid DockPanel.Dock="Right" MinWidth="114">
+            <Button Command="{Binding PreviewCommand}" Content="{i:Loc Inspect}" ToolTipService.ShowOnDisabled="True"
+                    ToolTip="{i:Loc InspectHint}">
+              <Button.Style>
+                <Style TargetType="Button" BasedOn="{StaticResource ActionButton}">
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsPreviewing}" Value="True">
+                      <Setter Property="Visibility" Value="Collapsed"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Button.Style>
+            </Button>
+            <Button Content="{i:Loc StopInspect}" Command="{Binding StopPreviewCommand}" Style="{StaticResource ActionButton}"
+                    Visibility="{Binding IsPreviewing, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+          </Grid>
+          <Button DockPanel.Dock="Right" Content="{i:Loc Paste}" Style="{StaticResource ActionButton}" Command="{Binding PasteCommand}"/>
+          <Grid Margin="0,0,8,0">
+            <TextBox x:Name="UrlBox" MinHeight="40" Text="{Binding UrlInput, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.Name="{i:Loc Url}" ToolTip="{i:Loc UrlHint}">
+              <TextBox.InputBindings>
+                <KeyBinding Key="Enter" Command="{Binding AddUrlCommand}"/>
+              </TextBox.InputBindings>
+            </TextBox>
+            <TextBlock Text="{i:Loc UrlPrompt}" IsHitTestVisible="False"
+                       Foreground="{DynamicResource MutedTextBrush}" Margin="12,0" VerticalAlignment="Center">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding Text, ElementName=UrlBox}" Value="">
+                      <Setter Property="Visibility" Value="Visible"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
+        </DockPanel>
+        <ProgressBar Margin="0,5,0,0" Height="2" IsIndeterminate="True"
+                     Visibility="{Binding IsPreviewing, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+        <DockPanel Margin="0,11,0,0">
+          <ComboBox x:Name="PresetBox" Width="184" Margin="0,0,8,0"
+                    ItemsSource="{Binding Presets}" SelectedItem="{Binding Preset}" ItemTemplate="{StaticResource LocalOption}"
+                    AutomationProperties.Name="{i:Loc Presets}" ToolTip="{i:Loc PresetHint}"/>
+          <ComboBox Width="112" ItemsSource="{Binding DownloadModes}" SelectedItem="{Binding SelectedMode}"
+                    AutomationProperties.Name="{i:Loc Mode}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Foreground="{DynamicResource TextBrush}" Text="{i:LocalValue .}"/>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <StackPanel Orientation="Horizontal" Visibility="{Binding IsVideo, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <ComboBox Width="90" Margin="7,0,0,0" ItemsSource="{Binding Resolutions}" SelectedItem="{Binding SelectedResolution}"
+                      ToolTip="{i:Loc ResolutionHint}" AutomationProperties.Name="{i:Loc ResolutionLimit}"/>
+            <ComboBox Width="78" Margin="7,0,0,0" ItemsSource="{Binding Containers}" SelectedItem="{Binding SelectedContainer}"
+                      AutomationProperties.Name="{i:Loc VideoContainer}"/>
+          </StackPanel>
+          <ComboBox Width="98" Margin="7,0,0,0" ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}"
+                    Visibility="{Binding IsAudio, Converter={StaticResource BooleanToVisibilityConverter}}"
+                    AutomationProperties.Name="{i:Loc AudioOutput}" ToolTip="{i:Loc AudioHint}"/>
+          <TextBlock Text="{i:Loc SaveTo}" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="20,0,8,0"/>
+          <Button DockPanel.Dock="Right" Content="{i:Loc Folder}" Style="{StaticResource Navigation}" Click="BrowseDownloadFolder"
+                  ToolTip="{i:Loc FolderHint}"/>
+          <TextBlock Text="{Binding DownloadFolder}" ToolTip="{Binding DownloadFolder}"
+                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Border x:Name="RecoveryBar" BorderThickness="2,0,0,0" BorderBrush="{DynamicResource WarningBrush}"
+                Padding="10,0,0,0" Margin="0,12,0,0"
+                Visibility="{Binding HasPreviewError, Converter={StaticResource BooleanToVisibilityConverter}}">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0">
+              <Button Command="{Binding PreviewCommand}" Content="{i:Loc RetryPreview}" Style="{StaticResource QuietButton}"/>
+              <Button Command="{Binding OpenDependenciesCommand}" Content="{i:Loc CheckTools}" Style="{StaticResource QuietButton}"/>
+              <Button Command="{Binding CookieSettingsCommand}" Content="{i:Loc CookieSettings}" Style="{StaticResource QuietButton}"/>
             </StackPanel>
-
-            <StackPanel Grid.Column="1"
-                        HorizontalAlignment="Right">
-
-                <TextBlock HorizontalAlignment="Right"
-                           FontFamily="Cascadia Mono, Consolas"
-                           FontSize="12"
-                           Foreground="{StaticResource AccentBrush}"
-                           Text="SYSTEM / READY"/>
-
-                <TextBlock Margin="0,4,0,0"
-                           Foreground="{StaticResource MutedTextBrush}"
-                           Text="{Binding DependencySummary}"/>
-
-            </StackPanel>
-
-        </Grid>
-
-        <Border Grid.Row="1"
-                Margin="0,0,0,12"
-                Padding="12,10"
-                Background="#2B2314"
-                BorderBrush="{StaticResource WarningBrush}"
-                BorderThickness="1,0,0,0"
-                Visibility="{Binding HasDependencyIssue,
-                                     Converter={StaticResource BooleanToVisibilityConverter}}">
-
-            <DockPanel>
-
-                <Button DockPanel.Dock="Right"
-                        Style="{StaticResource ActionButton}"
-                        Command="{Binding OpenDependenciesCommand}"
-                        Content="打开依赖管理"
-                        automation:AutomationProperties.Name="打开依赖管理"/>
-
-                <StackPanel>
-
-                    <TextBlock FontWeight="SemiBold"
-                               Foreground="{StaticResource WarningBrush}"
-                               Text="媒体下载组件未就绪"/>
-
-                    <TextBlock Margin="0,3,14,0"
-                               Foreground="{StaticResource MutedTextBrush}"
-                               Text="应用仍可启动并处理普通 HTTPS 文件；yt-dlp 媒体任务会等待您完成修复。"/>
-
-                </StackPanel>
-
-            </DockPanel>
-
+            <TextBlock Text="{Binding PreviewError}" ToolTip="{Binding PreviewDetail}" TextWrapping="Wrap" MaxHeight="44" Foreground="{DynamicResource WarningBrush}"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+          </DockPanel>
         </Border>
-
-        <Border Grid.Row="2"
-                Margin="0,0,0,12"
-                Padding="14"
-                Background="{StaticResource PanelBrush}"
-                BorderBrush="{StaticResource LineBrush}"
-                BorderThickness="1"
-                CornerRadius="5">
-
-            <Grid>
-
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="150"/>
-                    <ColumnDefinition Width="115"/>
-                    <ColumnDefinition Width="105"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <TextBox Grid.Column="0"
-                         Margin="0,0,9,0"
-                         MinHeight="38"
-                         Text="{Binding UrlInput,
-                                        UpdateSourceTrigger=PropertyChanged}"
-                         ToolTip="仅接受完整 HTTPS 链接"
-                         automation:AutomationProperties.Name="下载链接"
-                         automation:AutomationProperties.HelpText="输入您有权下载的 HTTPS 媒体或文件链接"/>
-
-                <ComboBox Grid.Column="1"
-                          Margin="0,0,9,0"
-                          ItemsSource="{Binding DownloadModes}"
-                          SelectedItem="{Binding SelectedMode}"
-                          automation:AutomationProperties.Name="下载模式">
-
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Foreground="#14202D"
-                                       Text="{Binding Converter={StaticResource DownloadModeConverter}}"/>
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-
-                </ComboBox>
-
-                <ComboBox Grid.Column="2"
-                          Margin="0,0,9,0"
-                          ItemsSource="{Binding Resolutions}"
-                          SelectedItem="{Binding SelectedResolution}"
-                          automation:AutomationProperties.Name="分辨率"/>
-
-                <ComboBox Grid.Column="3"
-                          Margin="0,0,9,0"
-                          ItemsSource="{Binding Containers}"
-                          SelectedItem="{Binding SelectedContainer}"
-                          automation:AutomationProperties.Name="容器格式"/>
-
-                <Button Grid.Column="4"
-                        MinWidth="104"
-                        Style="{StaticResource PrimaryButton}"
-                        Command="{Binding AddUrlCommand}"
-                        Content="添加任务"
-                        IsDefault="True"
-                        automation:AutomationProperties.Name="添加下载任务"/>
-
-                <Button Grid.Column="5"
-                        MinWidth="82"
-                        Style="{StaticResource ActionButton}"
-                        Command="{Binding PasteCommand}"
-                        Content="粘贴"
-                        automation:AutomationProperties.Name="从剪贴板粘贴链接"/>
-
-                <Border Grid.Row="1"
-                        Grid.ColumnSpan="6"
-                        Margin="0,11,0,0"
-                        Padding="10,8"
-                        Background="#112D32"
-                        BorderBrush="{StaticResource AccentDarkBrush}"
-                        BorderThickness="1,0,0,0"
-                        Visibility="{Binding ClipboardNoticeVisible,
-                                             Converter={StaticResource BooleanToVisibilityConverter}}">
-
-                    <DockPanel>
-
-                        <StackPanel DockPanel.Dock="Right"
-                                    Orientation="Horizontal">
-
-                            <Button Style="{StaticResource QuietButton}"
-                                    Command="{Binding AcceptClipboardCommand}"
-                                    Content="确认添加"/>
-
-                            <Button Style="{StaticResource QuietButton}"
-                                    Command="{Binding DismissClipboardCommand}"
-                                    Content="忽略"/>
-
-                        </StackPanel>
-
-                        <TextBlock VerticalAlignment="Center"
-                                   Foreground="{StaticResource AccentBrush}"
-                                   Text="检测到剪贴板链接。应用不会自动下载，是否添加到队列？"/>
-
-                    </DockPanel>
-
-                </Border>
-
-            </Grid>
-
-        </Border>
-
-        <Grid Grid.Row="3"
-              Margin="0,0,0,12">
-
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-
-            <Border Grid.Column="0"
-                    Margin="0,0,7,0"
-                    Padding="12"
-                    Background="{StaticResource PanelBrush}"
-                    BorderBrush="{StaticResource LineBrush}"
-                    BorderThickness="1">
-
+        <DockPanel Margin="0,10,0,0" Visibility="{Binding ClipboardNoticeVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
+          <Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="{i:Loc Ignore}" Command="{Binding DismissClipboardCommand}"/>
+          <Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="{i:Loc ConfirmAdd}" Command="{Binding AcceptClipboardCommand}"/>
+          <TextBlock Text="{i:Loc ClipboardQuestion}" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}"/>
+        </DockPanel>
+      </StackPanel>
+    </Border>
+    <DockPanel Grid.Row="3" Margin="0,15,0,8">
+      <Grid DockPanel.Dock="Right" Width="205" Margin="8,0,0,0">
+        <TextBox x:Name="SearchBox" Padding="28,3,8,3" Text="{Binding TaskList.Search, UpdateSourceTrigger=PropertyChanged, Delay=120}"
+                 AutomationProperties.Name="{i:Loc SearchTasks}" ToolTip="{i:Loc SearchHint}"/>
+        <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" Margin="9,0,0,0" VerticalAlignment="Center"
+                   Foreground="{DynamicResource MutedTextBrush}" IsHitTestVisible="False"/>
+        <TextBlock Text="{i:Loc SearchPrompt}" IsHitTestVisible="False" Margin="31,0,0,0"
+                   VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock">
+              <Setter Property="Visibility" Value="Collapsed"/>
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                  <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+      </Grid>
+      <CheckBox x:Name="Compact" Content="{i:Loc Compact}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+      <ListBox ItemsSource="{Binding TaskList.Filters}" SelectedItem="{Binding TaskList.Filter}" AutomationProperties.Name="{i:Loc Filter}"
+               Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource FilterTab}"
+               ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+      </ListBox>
+    </DockPanel>
+    <Grid Grid.Row="4">
+      <DataGrid x:Name="DownloadGrid" ItemsSource="{Binding TaskList.VisibleTasks}" AutoGenerateColumns="False"
+                IsReadOnly="True" AlternationCount="2" RowDetailsVisibilityMode="VisibleWhenSelected"
+                AutomationProperties.Name="{i:Loc QueueList}">
+        <DataGrid.Resources>
+          <Style TargetType="DataGridRow">
+            <Setter Property="MinHeight" Value="56"/>
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding IsChecked, ElementName=Compact}" Value="True">
+                <Setter Property="MinHeight" Value="34"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+          <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="DataGridCell">
+                  <Border Background="{TemplateBinding Background}" Padding="9,3,2,3">
+                    <ContentPresenter VerticalAlignment="Center"/>
+                  </Border>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+          <Style x:Key="Secondary" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding IsChecked, ElementName=Compact}" Value="True">
+                <Setter Property="Visibility" Value="Collapsed"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </DataGrid.Resources>
+        <DataGrid.Columns>
+          <DataGridTemplateColumn Header="{i:Loc TaskFolder}" Width="2*" MinWidth="170" SortMemberPath="Title">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
                 <StackPanel>
-                    <TextBlock Foreground="{StaticResource MutedTextBrush}"
-                               Text="运行中"/>
-
-                    <TextBlock Margin="0,5,0,0"
-                               FontFamily="Cascadia Mono, Consolas"
-                               FontSize="21"
-                               Text="{Binding RunningCount}"/>
+                  <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" ToolTip="{Binding Title}"/>
+                  <TextBlock Text="{Binding SaveFolder}" ToolTip="{Binding SaveFolder}" Style="{StaticResource Secondary}"/>
                 </StackPanel>
-
-            </Border>
-
-            <Border Grid.Column="1"
-                    Margin="0,0,7,0"
-                    Padding="12"
-                    Background="{StaticResource PanelBrush}"
-                    BorderBrush="{StaticResource LineBrush}"
-                    BorderThickness="1">
-
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="{i:Loc Status}" Width="112" MinWidth="112" SortMemberPath="Status">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
                 <StackPanel>
-                    <TextBlock Foreground="{StaticResource MutedTextBrush}"
-                               Text="排队"/>
-
-                    <TextBlock Margin="0,5,0,0"
-                               FontFamily="Cascadia Mono, Consolas"
-                               FontSize="21"
-                               Text="{Binding QueuedCount}"/>
+                  <TextBlock Text="{i:LocalValue Status}" TextTrimming="CharacterEllipsis"
+                             ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontWeight="SemiBold">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding IsFailed}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding CanResume}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                  <TextBlock Text="{i:LocalValue DownloadMode}" Style="{StaticResource Secondary}"/>
                 </StackPanel>
-
-            </Border>
-
-            <Border Grid.Column="2"
-                    Margin="0,0,7,0"
-                    Padding="12"
-                    Background="{StaticResource PanelBrush}"
-                    BorderBrush="{StaticResource LineBrush}"
-                    BorderThickness="1">
-
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="{i:Loc TransferProgress}" Width="1.3*" MinWidth="143" SortMemberPath="Progress">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Right" Width="53" TextAlignment="Right" FontFamily="Consolas"
+                             Text="{Binding Progress, Mode=OneWay, StringFormat={}{0:0.0}%}"/>
+                  <ProgressBar Value="{Binding Progress, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.Name="{i:Loc Progress}"/>
+                </DockPanel>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="{i:Loc Downloaded}" Width="113" MinWidth="108" SortMemberPath="DownloadedBytes">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
                 <StackPanel>
-                    <TextBlock Foreground="{StaticResource MutedTextBrush}"
-                               Text="历史"/>
-
-                    <TextBlock Margin="0,5,0,0"
-                               FontFamily="Cascadia Mono, Consolas"
-                               FontSize="21"
-                               Text="{Binding HistoryCount}"/>
+                  <TextBlock Text="{Binding DownloadedBytes, Converter={StaticResource ByteSizeConverter}}"/>
+                  <TextBlock Style="{StaticResource Secondary}"><Run Text="{i:Loc TotalSize}"/> <Run Text="{Binding TotalBytes, Mode=OneWay, Converter={StaticResource ByteSizeConverter}}"/></TextBlock>
                 </StackPanel>
-
-            </Border>
-
-            <Border Grid.Column="3"
-                    Margin="0,0,7,0"
-                    Padding="12"
-                    Background="{StaticResource PanelBrush}"
-                    BorderBrush="{StaticResource LineBrush}"
-                    BorderThickness="1">
-
-                <StackPanel>
-                    <TextBlock Foreground="{StaticResource MutedTextBrush}"
-                               Text="累计任务"/>
-
-                    <TextBlock Margin="0,5,0,0"
-                               FontFamily="Cascadia Mono, Consolas"
-                               FontSize="21"
-                               Text="{Binding TotalDownloads}"/>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTextColumn Header="{i:Loc Speed}" Width="96" MinWidth="92" Binding="{Binding Speed, Mode=OneWay}" SortMemberPath="AverageSpeedBytesPerSecond"/>
+          <DataGridTextColumn Header="{i:Loc ETA}" Width="85" MinWidth="85" Binding="{Binding ETA, Mode=OneWay}" SortMemberPath="EstimatedTimeRemaining"/>
+          <DataGridTemplateColumn Header="{i:Loc Actions}" Width="158" MinWidth="158">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <StackPanel Orientation="Horizontal">
+                  <Button Style="{StaticResource CompactAction}" Content="{i:Loc Pause}" CommandParameter="{Binding}"
+                          Command="{Binding DataContext.PauseTaskCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                          Visibility="{Binding CanPause, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                  <Button Style="{StaticResource CompactAction}" Content="{i:Loc Resume}" CommandParameter="{Binding}"
+                          Command="{Binding DataContext.ResumeTaskCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                          Visibility="{Binding CanResume, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                  <Button Style="{StaticResource CompactAction}" Content="{i:Loc Retry}" CommandParameter="{Binding}"
+                          Command="{Binding DataContext.RetryTaskCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                          Visibility="{Binding CanRetry, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                  <Button Style="{StaticResource CompactAction}" Content="{i:Loc OpenFile}" CommandParameter="{Binding}"
+                          Command="{Binding DataContext.OpenFileCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                          Visibility="{Binding IsCompleted, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                  <Button Content="{i:Loc Cancel}" CommandParameter="{Binding}" Command="{Binding DataContext.CancelTaskCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}">
+                    <Button.Style>
+                      <Style TargetType="Button" BasedOn="{StaticResource CompactAction}">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                          <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                              <Condition Binding="{Binding CanCancel}" Value="True"/>
+                              <Condition Binding="{Binding CanPause}" Value="False"/>
+                              <Condition Binding="{Binding CanResume}" Value="False"/>
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Visible"/>
+                          </MultiDataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                  </Button>
+                  <Button Style="{StaticResource QuietButton}" Content="•••" AutomationProperties.Name="{i:Loc MoreTask}" ToolTip="{i:Loc More}"
+                          Click="OpenTaskMenu" Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                          Padding="9,5" Margin="0">
+                    <Button.ContextMenu>
+                      <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                        <MenuItem Header="{i:Loc CancelTask}" CommandParameter="{Binding}"
+                                  Command="{Binding PlacementTarget.Tag.CancelTaskCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                        <MenuItem Header="{i:Loc OpenFile}" CommandParameter="{Binding}"
+                                  Command="{Binding PlacementTarget.Tag.OpenFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                        <MenuItem Header="{i:Loc OpenFolder}" CommandParameter="{Binding}"
+                                  Command="{Binding PlacementTarget.Tag.OpenFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                        <MenuItem Header="{i:Loc ViewLog}" CommandParameter="{Binding}"
+                                  Command="{Binding PlacementTarget.Tag.ViewTaskLogCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                        <MenuItem Header="{i:Loc Remove}" CommandParameter="{Binding}"
+                                  Command="{Binding PlacementTarget.Tag.RemoveTaskCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                      </ContextMenu>
+                    </Button.ContextMenu>
+                  </Button>
                 </StackPanel>
-
-            </Border>
-
-            <Border Grid.Column="4"
-                    Margin="0,0,7,0"
-                    Padding="12"
-                    Background="{StaticResource PanelBrush}"
-                    BorderBrush="{StaticResource LineBrush}"
-                    BorderThickness="1">
-
-                <StackPanel>
-                    <TextBlock Foreground="{StaticResource MutedTextBrush}"
-                               Text="成功"/>
-
-                    <TextBlock Margin="0,5,0,0"
-                               FontFamily="Cascadia Mono, Consolas"
-                               FontSize="21"
-                               Text="{Binding SuccessfulDownloads}"/>
-                </StackPanel>
-
-            </Border>
-
-            <Border Grid.Column="5"
-                    Padding="12"
-                    Background="{StaticResource PanelBrush}"
-                    BorderBrush="{StaticResource LineBrush}"
-                    BorderThickness="1">
-
-                <StackPanel>
-                    <TextBlock Foreground="{StaticResource MutedTextBrush}"
-                               Text="累计传输"/>
-
-                    <TextBlock Margin="0,5,0,0"
-                               FontFamily="Cascadia Mono, Consolas"
-                               FontSize="17"
-                               Text="{Binding TotalBytes,
-                                              Converter={StaticResource ByteSizeConverter}}"/>
-                </StackPanel>
-
-            </Border>
-
-        </Grid>
-
-        <ScrollViewer Grid.Row="4"
-                      Margin="0,0,0,9"
-                      HorizontalScrollBarVisibility="Auto"
-                      VerticalScrollBarVisibility="Disabled">
-
-            <StackPanel Orientation="Horizontal">
-
-                <Button Style="{StaticResource ActionButton}"
-                        Command="{Binding ResumeQueueCommand}"
-                        Content="开始全部"
-                        automation:AutomationProperties.Name="开始全部排队任务"/>
-
-                <Button Style="{StaticResource ActionButton}"
-                        Command="{Binding PauseQueueCommand}"
-                        Content="暂停队列"
-                        automation:AutomationProperties.Name="暂停队列调度"/>
-
-                <Button Style="{StaticResource ActionButton}"
-                        Command="{Binding ClearCompletedCommand}"
-                        Content="清除已完成"/>
-
-                <Border Width="1"
-                        Margin="5,2,12,2"
-                        Background="{StaticResource LineBrush}"/>
-
-                <Button Style="{StaticResource ActionButton}"
-                        Command="{Binding OpenHistoryCommand}"
-                        Content="历史记录"/>
-
-                <Button Style="{StaticResource ActionButton}"
-                        Command="{Binding OpenStatisticsCommand}"
-                        Content="统计"/>
-
-                <Button Style="{StaticResource ActionButton}"
-                        Command="{Binding OpenDependenciesCommand}"
-                        Content="依赖管理"/>
-
-                <Button Style="{StaticResource ActionButton}"
-                        Command="{Binding OpenSettingsCommand}"
-                        Content="设置"/>
-
-                <Button Style="{StaticResource ActionButton}"
-                        Command="{Binding OpenLogsCommand}"
-                        Content="日志"/>
-
-            </StackPanel>
-
-        </ScrollViewer>
-
-        <DataGrid Grid.Row="5"
-                  ItemsSource="{Binding Tasks}"
-                  AutoGenerateColumns="False"
-                  IsReadOnly="True"
-                  AlternationCount="2"
-                  RowDetailsVisibilityMode="VisibleWhenSelected"
-                  automation:AutomationProperties.Name="下载任务列表">
-
-            <DataGrid.Columns>
-
-                <DataGridTemplateColumn Width="8">
-
-                    <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-                            <Border Width="4"
-                                    Margin="0,1"
-                                    Background="{Binding Status,
-                                                         Converter={StaticResource DownloadStatusBrushConverter}}"/>
-                        </DataTemplate>
-                    </DataGridTemplateColumn.CellTemplate>
-
-                </DataGridTemplateColumn>
-
-                <DataGridTemplateColumn Header="任务"
-                                        Width="2.1*">
-
-                    <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-
-                            <StackPanel>
-
-                                <TextBlock FontWeight="SemiBold"
-                                           Text="{Binding Title}"
-                                           TextTrimming="CharacterEllipsis"/>
-
-                                <TextBlock Margin="0,3,0,0"
-                                           FontSize="11"
-                                           Foreground="{StaticResource MutedTextBrush}"
-                                           Text="{Binding EngineType}"/>
-
-                            </StackPanel>
-
-                        </DataTemplate>
-                    </DataGridTemplateColumn.CellTemplate>
-
-                </DataGridTemplateColumn>
-
-                <DataGridTemplateColumn Header="状态"
-                                        Width="115">
-
-                    <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-                            <TextBlock FontWeight="SemiBold"
-                                       Foreground="{Binding Status,
-                                                            Converter={StaticResource DownloadStatusBrushConverter}}"
-                                       Text="{Binding Status,
-                                                      Converter={StaticResource DownloadStatusConverter}}"/>
-                        </DataTemplate>
-                    </DataGridTemplateColumn.CellTemplate>
-
-                </DataGridTemplateColumn>
-
-                <DataGridTemplateColumn Header="进度"
-                                        Width="180">
-
-                    <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-
-                            <Grid>
-
-                                <Grid.RowDefinitions>
-                                    <RowDefinition/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
-
-                                <TextBlock HorizontalAlignment="Right"
-                                           FontFamily="Cascadia Mono, Consolas"
-                                           FontSize="11"
-                                           Text="{Binding Progress,
-                                                          Mode=OneWay,
-                                                          StringFormat={}{0:0.0}%}"/>
-
-                                <ProgressBar Grid.Row="1"
-                                             Margin="0,5,0,0"
-                                             Minimum="0"
-                                             Maximum="100"
-                                             Value="{Binding Progress,
-                                                             Mode=OneWay}"/>
-
-                            </Grid>
-
-                        </DataTemplate>
-                    </DataGridTemplateColumn.CellTemplate>
-
-                </DataGridTemplateColumn>
-
-                <DataGridTextColumn Header="速度"
-                                    Width="105"
-                                    Binding="{Binding Speed,
-                                                      Mode=OneWay}"/>
-
-                <DataGridTextColumn Header="ETA"
-                                    Width="80"
-                                    Binding="{Binding ETA,
-                                                      Mode=OneWay}"/>
-
-                <DataGridTextColumn Header="已下载"
-                                    Width="95"
-                                    Binding="{Binding DownloadedBytes,
-                                                      Mode=OneWay,
-                                                      Converter={StaticResource ByteSizeConverter}}"/>
-
-                <DataGridTextColumn Header="保存位置"
-                                    Width="1.4*"
-                                    Binding="{Binding SaveFolder,
-                                                      Mode=OneWay}"/>
-
-                <DataGridTemplateColumn Header="操作"
-                                        Width="285">
-
-                    <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-
-                            <WrapPanel>
-
-                                <Button Style="{StaticResource QuietButton}"
-                                        Content="暂停"
-                                        Command="{Binding DataContext.PauseTaskCommand,
-                                                          RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                        CommandParameter="{Binding}"/>
-
-                                <Button Style="{StaticResource QuietButton}"
-                                        Content="恢复"
-                                        Command="{Binding DataContext.ResumeTaskCommand,
-                                                          RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                        CommandParameter="{Binding}"/>
-
-                                <Button Style="{StaticResource QuietButton}"
-                                        Content="取消"
-                                        Command="{Binding DataContext.CancelTaskCommand,
-                                                          RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                        CommandParameter="{Binding}"/>
-
-                                <Button Style="{StaticResource QuietButton}"
-                                        Content="重试"
-                                        Command="{Binding DataContext.RetryTaskCommand,
-                                                          RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                        CommandParameter="{Binding}"/>
-
-                                <Button Style="{StaticResource QuietButton}"
-                                        Content="文件"
-                                        Command="{Binding DataContext.OpenFileCommand,
-                                                          RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                        CommandParameter="{Binding}"/>
-
-                                <Button Style="{StaticResource QuietButton}"
-                                        Content="目录"
-                                        Command="{Binding DataContext.OpenFolderCommand,
-                                                          RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                        CommandParameter="{Binding}"/>
-
-                                <Button Style="{StaticResource QuietButton}"
-                                        Content="日志"
-                                        Command="{Binding DataContext.ViewTaskLogCommand,
-                                                          RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                        CommandParameter="{Binding}"/>
-
-                                <Button Style="{StaticResource QuietButton}"
-                                        Content="移除"
-                                        Command="{Binding DataContext.RemoveTaskCommand,
-                                                          RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                        CommandParameter="{Binding}"/>
-
-                            </WrapPanel>
-
-                        </DataTemplate>
-                    </DataGridTemplateColumn.CellTemplate>
-
-                </DataGridTemplateColumn>
-
-            </DataGrid.Columns>
-
-            <DataGrid.RowDetailsTemplate>
-                <DataTemplate>
-
-                    <Border Margin="8,0,8,8"
-                            Padding="12"
-                            Background="#0D1622"
-                            BorderBrush="{StaticResource LineBrush}"
-                            BorderThickness="1">
-
-                        <Grid>
-
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="110"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-
-                            <TextBlock Foreground="{StaticResource MutedTextBrush}"
-                                       Text="技术详情"/>
-
-                            <StackPanel Grid.Column="1">
-
-                                <TextBlock Foreground="{StaticResource DangerBrush}"
-                                           Text="{Binding ErrorMessage,
-                                                          Mode=OneWay}"
-                                           TextWrapping="Wrap"/>
-
-                                <TextBlock Margin="0,4,0,0"
-                                           FontFamily="Cascadia Mono, Consolas"
-                                           FontSize="11"
-                                           Foreground="{StaticResource MutedTextBrush}"
-                                           Text="{Binding OutputFilePath,
-                                                          Mode=OneWay}"
-                                           TextWrapping="Wrap"/>
-
-                            </StackPanel>
-
-                        </Grid>
-
-                    </Border>
-
-                </DataTemplate>
-            </DataGrid.RowDetailsTemplate>
-
-        </DataGrid>
-
-        <Border Grid.Row="6"
-                Margin="0,10,0,0"
-                Padding="0,9,0,0"
-                BorderBrush="{StaticResource LineBrush}"
-                BorderThickness="0,1,0,0">
-
-            <DockPanel>
-
-                <TextBlock DockPanel.Dock="Right"
-                           FontFamily="Cascadia Mono, Consolas"
-                           Foreground="{StaticResource MutedTextBrush}">
-
-                    <Run Text="AVG "/>
-
-                    <Run Text="{Binding AverageSpeed,
-                                        Mode=OneWay,
-                                        Converter={StaticResource ByteSizeConverter},
-                                        ConverterParameter=/s}"/>
-
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+        </DataGrid.Columns>
+        <DataGrid.RowDetailsTemplate>
+          <DataTemplate>
+            <Expander Header="{i:Loc Details}" Margin="9,0,12,7" Foreground="{DynamicResource MutedTextBrush}">
+              <StackPanel Margin="20,6,0,4">
+                <TextBlock Text="{Binding ErrorMessage, Mode=OneWay}" TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}"/>
+                <TextBlock TextWrapping="Wrap">
+                  <Run Text="{Binding EngineType, Mode=OneWay}"/><Run Text="   "/><Run Text="{Binding SelectedFormat, Mode=OneWay}"/>
                 </TextBlock>
-
-                <TextBlock Foreground="{StaticResource MutedTextBrush}"
-                           Text="{Binding StatusMessage}"/>
-
-            </DockPanel>
-
-        </Border>
-
+                <TextBlock Text="{Binding OutputFilePath, Mode=OneWay}" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Expander>
+          </DataTemplate>
+        </DataGrid.RowDetailsTemplate>
+      </DataGrid>
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,26,0,0">
+        <StackPanel.Style>
+          <Style TargetType="StackPanel">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding HasItems, ElementName=DownloadGrid}" Value="False">
+                <Setter Property="Visibility" Value="Visible"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </StackPanel.Style>
+        <TextBlock HorizontalAlignment="Center" FontSize="17" FontWeight="SemiBold">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock">
+              <Setter Property="Text" Value="{i:Loc NoMatch}"/>
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Tasks.Count}" Value="0">
+                  <Setter Property="Text" Value="{i:Loc Empty}"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+        <Button Content="{i:Loc ShowAll}" Command="{Binding TaskList.ClearFiltersCommand}" Margin="0,9,0,0">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource ActionButton}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Tasks.Count}" Value="0">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+      </StackPanel>
     </Grid>
-
+    <DockPanel Grid.Row="5" Margin="0,10,0,0">
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+        <Button Style="{StaticResource ActionButton}" Content="{i:Loc ClearDone}" Command="{Binding ClearCompletedCommand}"
+                ToolTip="{i:Loc ClearHint}"/>
+        <Button Margin="0" MinWidth="95">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource ActionButton}">
+              <Setter Property="Content" Value="{i:Loc PauseQueue}"/>
+              <Setter Property="Command" Value="{Binding PauseQueueCommand}"/>
+              <Setter Property="ToolTip" Value="{i:Loc PauseHint}"/>
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsQueuePaused}" Value="True">
+                  <Setter Property="Content" Value="{i:Loc ResumeQueue}"/>
+                  <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                  <Setter Property="Command" Value="{Binding ResumeQueueCommand}"/>
+                  <Setter Property="ToolTip" Value="{i:Loc ResumeHint}"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+      </StackPanel>
+      <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource MutedTextBrush}"
+                 Text="{Binding StatusMessage}" Margin="0,0,15,0" ToolTip="{Binding StatusMessage}"/>
+    </DockPanel>
+  </Grid>
 </Window>

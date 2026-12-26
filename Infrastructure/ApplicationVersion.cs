@@ -1,8 +1,13 @@
+using System.Reflection;
+
 namespace IDM_UltraV3Pro.Infrastructure;
 
 internal static class ApplicationVersion
 {
     public static string Product { get; } = GetProductVersion();
+
+    public static string Display { get; } = typeof(ApplicationVersion).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? Product;
 
     private static string GetProductVersion()
     {

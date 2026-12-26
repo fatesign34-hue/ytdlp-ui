@@ -76,8 +76,17 @@ public sealed class StatisticsService : IStatisticsService
         }
     }
 
-    public async Task<bool> RecordAsync(
+    public Task<bool> RecordAsync(
         DownloadTask task,
+        DownloadEngineResult? result,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        return RecordAttemptAsync(task.CaptureAttempt(), result, cancellationToken);
+    }
+
+    public async Task<bool> RecordAttemptAsync(
+        DownloadAttempt task,
         DownloadEngineResult? result,
         CancellationToken cancellationToken = default)
     {
@@ -87,7 +96,7 @@ public sealed class StatisticsService : IStatisticsService
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!_statistics.RecordedTaskIds.Add(task.Id))
+            if (!_statistics.RecordedTaskIds.Add(task.AttemptId))
             {
                 return false;
             }

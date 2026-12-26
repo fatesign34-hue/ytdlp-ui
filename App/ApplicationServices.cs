@@ -98,14 +98,20 @@ public sealed class ApplicationServices : IAsyncDisposable
 
     public static async Task<ApplicationServices> CreateAsync(CancellationToken cancellationToken = default)
     {
-        ApplicationPathService paths = new();
+        ApplicationServices services = await CreateAsync(new ApplicationPathService(), cancellationToken).ConfigureAwait(false);
+        SettingsManager.Configure(services.Settings);
+        return services;
+    }
+
+    internal static async Task<ApplicationServices> CreateAsync(
+        IApplicationPathService paths, CancellationToken cancellationToken = default)
+    {
         await paths.InitializeAsync(cancellationToken).ConfigureAwait(false);
 
         FileLoggingService logging = new(paths);
         AtomicJsonStore jsonStore = new();
         SettingsService settings = new(paths, jsonStore, logging);
         await settings.LoadAsync(cancellationToken).ConfigureAwait(false);
-        SettingsManager.Configure(settings);
         ProcessRunner processRunner = new(logging);
         TrustedDownloadSourcePolicy sourcePolicy = new();
         DependencyManifestService dependencyManifest = new(paths, sourcePolicy);

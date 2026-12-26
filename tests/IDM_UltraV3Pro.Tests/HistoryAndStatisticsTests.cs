@@ -1,6 +1,8 @@
 using IDM_UltraV3Pro.Downloads;
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Persistence;
+using IDM_UltraV3Pro.Services;
 using IDM_UltraV3Pro.Services.History;
 using IDM_UltraV3Pro.Services.Statistics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -68,6 +70,84 @@ public sealed class HistoryAndStatisticsTests
         Assert.AreEqual(100d, statistics.SuccessRate, 0.001);
         Assert.AreEqual(1L, statistics.BySite["one.example"]);
         Assert.AreEqual(1L, statistics.BySite["two.example"]);
+    }
+
+    [TestMethod]
+    public async Task RetryingWhileHistoryIsBusyPreservesBothTerminalSnapshots()
+    {
+        using TestDirectory directory = new();
+        TestApplicationPathService paths = new(directory.Root);
+        await paths.InitializeAsync();
+        var log = new TestLoggingService();
+        var store = new AtomicJsonStore();
+        var history = new HistoryService(paths, store, log);
+        var stats = new StatisticsService(paths, store, log);
+        var engine = new ControllableDownloadEngine();
+        var settings = new TestSettingsService(new AppSettings { DownloadPath = directory.Root });
+        await using var queue = new DownloadQueueService([engine], settings, new ImmediateDispatcher(), log);
+        using var resumeWriter = new ManualResetEventSlim();
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        history.Changed += (_, _) =>
+        {
+            writing.TrySetResult();
+            resumeWriter.Wait(TimeSpan.FromSeconds(10));
+        };
+        using var first = NewTask("https://example.invalid/first");
+        using var second = NewTask("https://example.invalid/second");
+        first.EngineType = second.EngineType = DownloadEngineType.DirectHttp;
+        await using (var recorder = new DownloadActivityRecorder(queue, history, stats, log))
+        {
+            try
+            {
+                engine.Release.TrySetResult(true);
+                await queue.EnqueueAsync(first);
+                await writing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                queue.PauseQueue();
+                await queue.EnqueueAsync(second);
+                Assert.IsTrue((await queue.CancelAsync(second)).Succeeded);
+                Assert.IsTrue((await queue.RetryAsync(second)).Succeeded);
+                queue.ResumeQueue();
+                await TestWait.UntilAsync(() => second.IsCompleted && queue.RunningCount == 0);
+            }
+            finally
+            {
+                resumeWriter.Set();
+            }
+        }
+
+        var records = history.GetSnapshot().Where(item => item.TaskId == second.Id).ToArray();
+        Assert.AreEqual(2, records.Length);
+        Assert.AreEqual("Cancelled", records.Single(item => item.RetryCount == 0).Status);
+        Assert.AreEqual("Completed", records.Single(item => item.RetryCount == 1).Status);
+        Assert.AreEqual(1L, stats.Current.CancelledDownloads);
+        Assert.AreEqual(2L, stats.Current.SuccessfulDownloads);
+    }
+
+    [TestMethod]
+    public async Task SuccessfulRetryCountsOnceAlongsideOriginalFailure()
+    {
+        using TestDirectory directory = new();
+        TestApplicationPathService paths = new(directory.Root);
+        await paths.InitializeAsync();
+        StatisticsService service = new(paths, new AtomicJsonStore(), new TestLoggingService());
+        using DownloadTask task = CreateFailedTask("https://example.com/retry");
+        Guid id = task.Id;
+        Assert.IsTrue(await service.RecordAsync(task, DownloadEngineResult.Failed("failed", "offline")));
+        task.PrepareForQueue(isRetry: true);
+        task.TransitionTo(DownloadStatus.Resolving);
+        task.TransitionTo(DownloadStatus.Downloading);
+        var success = Success(string.Empty, 1234);
+        task.MarkCompleted(success);
+
+        Assert.IsTrue(await service.RecordAsync(task, success));
+        StatisticsService reloaded = new(paths, new AtomicJsonStore(), new TestLoggingService());
+        await reloaded.InitializeAsync();
+        Assert.IsFalse(await reloaded.RecordAsync(task, success));
+        Assert.AreEqual(id, task.Id);
+        Assert.AreEqual(2L, reloaded.Current.TotalDownloads);
+        Assert.AreEqual(1L, reloaded.Current.FailedDownloads);
+        Assert.AreEqual(1L, reloaded.Current.SuccessfulDownloads);
+        Assert.AreEqual(1234L, reloaded.Current.TotalDownloadedBytes);
     }
 
     [TestMethod]

@@ -1,3 +1,4 @@
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Logging;
 using IDM_UltraV3Pro.Models.Dependencies;
 using IDM_UltraV3Pro.Services.Paths;
@@ -72,6 +73,10 @@ public sealed class DependencyInstallerService : IDependencyInstaller
             cancellationToken.ThrowIfCancellationRequested();
             results.Add(await InstallOrUpdateAsync(status.Descriptor.Id, progress, cancellationToken)
                 .ConfigureAwait(false));
+            if (results[^1].Cancelled)
+            {
+                break;
+            }
         }
 
         return results;
@@ -186,12 +191,18 @@ public sealed class DependencyInstallerService : IDependencyInstaller
                     .ConfigureAwait(false);
                 if (managedValidation.IsValid)
                 {
-                    resolution = new DependencyResolutionResult(
+                    var managed = new DependencyResolutionResult(
                         descriptor.Id,
                         descriptor.Id,
                         Path.GetFullPath(managedPath),
                         DependencyResolutionSource.ManagedTools,
                         "自定义工具路径未通过验证，已使用应用管理版本。");
+                    if (_resolver is DependencyResolver resolver)
+                    {
+                        resolver.UseVerifiedFallback(resolution, managed);
+                    }
+
+                    resolution = managed;
                     validation = managedValidation;
                 }
             }
@@ -218,7 +229,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
             : DependencyStatusKind.Ready;
         string? message = validation.DetectedVersion! > target && !descriptor.AllowDowngrade
             ? "检测到比固定清单更新的版本；不会自动降级。"
-            : null;
+            : resolution.Message;
 
         return new DependencyStatus(
             descriptor,
@@ -250,6 +261,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
             _paths.TempDirectory,
             $"dependency-{descriptor.Id}-{Guid.NewGuid():N}");
         bool rolledBack = false;
+        bool ownsWorkingRoot = false;
 
         try
         {
@@ -257,7 +269,15 @@ public sealed class DependencyInstallerService : IDependencyInstaller
                 .ConfigureAwait(false);
 
             progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Checking, "正在检查本地文件和固定清单…"));
+            DependencyCheckpoint.CheckPath(_paths.TempDirectory);
+            if (Directory.Exists(workingRoot))
+            {
+                throw new TransferRejectedException("UNSAFE_CACHE", "ToolStorage");
+            }
+
             Directory.CreateDirectory(workingRoot);
+            EnsureNotReparsePoint(workingRoot);
+            ownsWorkingRoot = true;
             string verifiedPackage = await ObtainVerifiedPackageAsync(
                     descriptor,
                     offlinePackagePath,
@@ -285,7 +305,8 @@ public sealed class DependencyInstallerService : IDependencyInstaller
                     stagedExecutable,
                     operationCancellation.Token)
                 .ConfigureAwait(false);
-            if (!stagedValidation.IsValid)
+            operationCancellation.Token.ThrowIfCancellationRequested();
+            if (!stagedValidation.IsValid || !DependencyVersion.Parse(descriptor.Version).Equals(stagedValidation.DetectedVersion))
             {
                 throw new DependencyInstallException(
                     stagedValidation.ErrorCode ?? "POST_DOWNLOAD_VALIDATION_FAILED",
@@ -293,26 +314,8 @@ public sealed class DependencyInstallerService : IDependencyInstaller
             }
 
             progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Installing, "正在原子替换应用管理版本…"));
-            (string installedExecutable, bool rollbackOccurred) = await InstallPayloadAsync(
-                    descriptor,
-                    payloadDirectory,
-                    operationCancellation.Token)
-                .ConfigureAwait(false);
-            rolledBack = rollbackOccurred;
-
-            _resolver.Invalidate();
-            DependencyValidationResult installedValidation = await _versionService.ValidateAsync(
-                    descriptor,
-                    installedExecutable,
-                    operationCancellation.Token)
-                .ConfigureAwait(false);
-            if (!installedValidation.IsValid)
-            {
-                rolledBack = await RollBackAsync(descriptor, progress, operationCancellation.Token).ConfigureAwait(false);
-                throw new DependencyInstallException(
-                    "POST_INSTALL_VALIDATION_FAILED",
-                    installedValidation.ErrorMessage ?? "Installed dependency failed validation.");
-            }
+            var (installedExecutable, installedValidation) = await ActivateAsync(
+                descriptor, payloadDirectory, () => rolledBack = true, operationCancellation.Token).ConfigureAwait(false);
 
             progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Completed, "安装和版本验证完成。"));
             _logging.Information(
@@ -348,10 +351,14 @@ public sealed class DependencyInstallerService : IDependencyInstaller
         }
         catch (Exception exception)
         {
-            string errorCode = exception is DependencyInstallException installException
-                ? installException.ErrorCode
-                : "INSTALL_FAILED";
-            string errorMessage = SensitiveDataRedactor.Redact(exception.Message);
+            string errorCode = exception switch
+            {
+                DependencyInstallException installException => installException.ErrorCode,
+                TransferRejectedException rejected => rejected.Code,
+                _ => "INSTALL_FAILED"
+            };
+            string errorMessage = exception is TransferRejectedException
+                ? UiText.Get(exception.Message) : SensitiveDataRedactor.Redact(exception.Message);
             progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Failed, errorMessage));
             _logging.Error("DependencyInstaller", $"Installation failed for '{descriptor.Id}'.", exception);
             return new DependencyInstallResult(
@@ -368,7 +375,11 @@ public sealed class DependencyInstallerService : IDependencyInstaller
         }
         finally
         {
-            SafeDeleteDirectory(workingRoot, _paths.TempDirectory);
+            if (ownsWorkingRoot)
+            {
+                SafeDeleteDirectory(workingRoot, _paths.TempDirectory);
+            }
+
             lock (_cancellationSync)
             {
                 if (ReferenceEquals(_activeCancellation, operationCancellation))
@@ -403,7 +414,13 @@ public sealed class DependencyInstallerService : IDependencyInstaller
         {
             string cacheDirectory = Path.Combine(_paths.CacheDirectory, "Dependencies");
             Directory.CreateDirectory(cacheDirectory);
+            DependencyCheckpoint.CheckPath(cacheDirectory);
             string cachePackage = Path.Combine(cacheDirectory, descriptor.FileName);
+            if (File.Exists(cachePackage))
+            {
+                EnsureNotReparsePoint(cachePackage);
+            }
+
             bool cacheValid = File.Exists(cachePackage)
                               && await _hashVerification.VerifySha256Async(
                                       cachePackage,
@@ -413,13 +430,12 @@ public sealed class DependencyInstallerService : IDependencyInstaller
 
             if (!cacheValid)
             {
-                string partialPath = cachePackage + ".partial";
-                FileDownloadResult download = await _fileDownloadService.DownloadAsync(
-                        descriptor.DownloadUri,
+                string partialPath = workingPackage + ".partial";
+                FileDownloadResult download = await _fileDownloadService.DownloadPackageAsync(
+                        descriptor,
                         partialPath,
-                        descriptor.ExpectedSizeBytes,
+                        cacheDirectory,
                         progress,
-                        descriptor.Id,
                         cancellationToken)
                     .ConfigureAwait(false);
 
@@ -431,16 +447,21 @@ public sealed class DependencyInstallerService : IDependencyInstaller
                     }
 
                     throw new DependencyInstallException(
-                        "DOWNLOAD_FAILED",
+                        download.ErrorCode ?? "DOWNLOAD_FAILED",
                         download.ErrorMessage ?? "Dependency download failed.");
                 }
 
                 progress?.Report(Progress(descriptor.Id, DependencyInstallStage.VerifyingHash, "正在验证 SHA-256…"));
+                if (descriptor.ExpectedSizeBytes.HasValue && new FileInfo(partialPath).Length != descriptor.ExpectedSizeBytes)
+                {
+                    throw new DependencyInstallException("LENGTH_MISMATCH", UiText.Get("ToolLength"));
+                }
+
                 if (!await _hashVerification.VerifySha256Async(partialPath, descriptor.Sha256, cancellationToken)
                         .ConfigureAwait(false))
                 {
                     File.Delete(partialPath);
-                    throw new DependencyInstallException("HASH_MISMATCH", "Downloaded package SHA-256 did not match the fixed manifest.");
+                    throw new DependencyInstallException("HASH_MISMATCH", UiText.Get("ToolHash"));
                 }
 
                 File.Move(partialPath, cachePackage, true);
@@ -452,14 +473,14 @@ public sealed class DependencyInstallerService : IDependencyInstaller
         if (descriptor.ExpectedSizeBytes.HasValue
             && new FileInfo(workingPackage).Length != descriptor.ExpectedSizeBytes.Value)
         {
-            throw new DependencyInstallException("LENGTH_MISMATCH", "Dependency package length did not match the fixed manifest.");
+            throw new DependencyInstallException("LENGTH_MISMATCH", UiText.Get("ToolLength"));
         }
 
         progress?.Report(Progress(descriptor.Id, DependencyInstallStage.VerifyingHash, "正在验证 SHA-256…"));
         if (!await _hashVerification.VerifySha256Async(workingPackage, descriptor.Sha256, cancellationToken)
                 .ConfigureAwait(false))
         {
-            throw new DependencyInstallException("HASH_MISMATCH", "Dependency package SHA-256 did not match the fixed manifest.");
+            throw new DependencyInstallException("HASH_MISMATCH", UiText.Get("ToolHash"));
         }
 
         return workingPackage;
@@ -507,90 +528,136 @@ public sealed class DependencyInstallerService : IDependencyInstaller
         }
     }
 
-    private async Task<(string ExecutablePath, bool RolledBack)> InstallPayloadAsync(
+    private async Task<(string Path, DependencyValidationResult Validation)> ActivateAsync(
         DependencyDescriptor descriptor,
         string payloadDirectory,
+        Action restored,
         CancellationToken cancellationToken)
     {
+        string root = Path.Combine(_paths.ToolsDirectory, descriptor.Id);
+        Directory.CreateDirectory(root);
+        EnsureNotReparsePoint(_paths.ToolsDirectory);
+        EnsureNotReparsePoint(root);
+        string current = Path.Combine(root, "current");
+        string previous = Path.Combine(root, "previous");
+        string executable = Path.Combine(current, descriptor.ExecutableRelativePath);
+        string versions = Path.Combine(root, "versions");
+        var target = DependencyVersion.Parse(descriptor.Version);
+        foreach (string directory in new[] { current, previous, versions }.Where(Directory.Exists))
+        {
+            EnsureNotReparsePoint(directory);
+        }
+
+        // Resolve the managed slot itself, not an override or a PATH installation.
+        if (!descriptor.AllowDowngrade && File.Exists(executable))
+        {
+            EnsureNotReparsePoint(executable);
+            var existing = await _versionService.ValidateAsync(descriptor, executable, cancellationToken).ConfigureAwait(false);
+            if (existing.DetectedVersion is { } version && version > target)
+            {
+                throw new DependencyInstallException("DOWNGRADE_BLOCKED", $"Managed version {version} is newer than {target}.");
+            }
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
-        string dependencyRoot = Path.Combine(_paths.ToolsDirectory, descriptor.Id);
-        Directory.CreateDirectory(dependencyRoot);
-        EnsureNotReparsePoint(dependencyRoot);
-
-        string current = Path.Combine(dependencyRoot, "current");
-        string previous = Path.Combine(dependencyRoot, "previous");
+        string? retired = null;
         bool movedCurrent = false;
-
-        if (Directory.Exists(previous))
-        {
-            string versionsDirectory = Path.Combine(dependencyRoot, "versions");
-            Directory.CreateDirectory(versionsDirectory);
-            string retired = Path.Combine(versionsDirectory, $"previous-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}");
-            Directory.Move(previous, retired);
-        }
-
-        if (Directory.Exists(current))
-        {
-            EnsureNotReparsePoint(current);
-            Directory.Move(current, previous);
-            movedCurrent = true;
-        }
-
+        bool activated = false;
+        DependencyValidationResult validation;
         try
         {
-            Directory.Move(payloadDirectory, current);
-        }
-        catch
-        {
-            if (movedCurrent && Directory.Exists(previous) && !Directory.Exists(current))
+            if (Directory.Exists(current))
             {
-                Directory.Move(previous, current);
+                if (Directory.Exists(previous))
+                {
+                    Directory.CreateDirectory(versions);
+                    string destination = Path.Combine(versions, $"previous-{Guid.NewGuid():N}");
+                    await MoveSlotAsync(previous, destination, cancellationToken).ConfigureAwait(false);
+                    retired = destination;
+                }
+
+                await MoveSlotAsync(current, previous, cancellationToken).ConfigureAwait(false);
+                movedCurrent = true;
+            }
+
+            await MoveSlotAsync(payloadDirectory, current, cancellationToken).ConfigureAwait(false);
+            activated = true;
+            _resolver.Invalidate();
+            validation = await _versionService.ValidateAsync(descriptor, executable, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!validation.IsValid || !target.Equals(validation.DetectedVersion))
+            {
+                throw new DependencyInstallException("POST_INSTALL_VALIDATION_FAILED",
+                    validation.ErrorMessage ?? "Installed version does not match the pinned manifest.");
+            }
+        }
+        catch (Exception activationError)
+        {
+            // The original cancellation token must never interrupt recovery.
+            try
+            {
+                if (activated)
+                {
+                    await MoveSlotAsync(current, payloadDirectory, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                if (movedCurrent)
+                {
+                    await MoveSlotAsync(previous, current, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                if (retired != null)
+                {
+                    await MoveSlotAsync(retired, previous, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            catch (Exception rollbackError) when (rollbackError is IOException or UnauthorizedAccessException)
+            {
+                _logging.Error("DependencyInstaller", "Activation failed before recovery.", activationError);
+                throw new DependencyInstallException("ROLLBACK_FAILED", rollbackError.Message);
+            }
+            finally
+            {
+                _resolver.Invalidate();
+            }
+
+            if (movedCurrent)
+            {
+                restored();
             }
 
             throw;
         }
 
-        await Task.CompletedTask.ConfigureAwait(false);
-        CleanupRetiredVersions(dependencyRoot);
-        return (Path.Combine(current, descriptor.ExecutableRelativePath), false);
+        try
+        {
+            CleanupRetiredVersions(root);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logging.Warning("DependencyInstaller", "Could not prune retired tool versions.", exception);
+        }
+
+        return (executable, validation);
     }
 
-    private async Task<bool> RollBackAsync(
-        DependencyDescriptor descriptor,
-        IProgress<DependencyInstallProgress>? progress,
-        CancellationToken cancellationToken)
+    // Windows can retain handles briefly after a version probe. Never change access
+    // permissions or overwrite an existing slot. A persistent error must propagate.
+    private static async Task MoveSlotAsync(string source, string destination, CancellationToken token)
     {
-        progress?.Report(Progress(descriptor.Id, DependencyInstallStage.RollingBack, "安装后验证失败，正在回滚上一版本…"));
-        cancellationToken.ThrowIfCancellationRequested();
-
-        string dependencyRoot = Path.Combine(_paths.ToolsDirectory, descriptor.Id);
-        string current = Path.Combine(dependencyRoot, "current");
-        string previous = Path.Combine(dependencyRoot, "previous");
-        if (!Directory.Exists(previous))
+        for (int attempt = 0; ; attempt++)
         {
-            if (Directory.Exists(current))
+            token.ThrowIfCancellationRequested();
+            try
             {
-                EnsureNotReparsePoint(current);
-                string invalid = Path.Combine(dependencyRoot, $"failed-{Guid.NewGuid():N}");
-                Directory.Move(current, invalid);
-                SafeDeleteDirectory(invalid, dependencyRoot);
-                _resolver.Invalidate();
+                Directory.Move(source, destination);
+                return;
             }
-
-            return false;
+            catch (IOException error) when (attempt < 5 && (error.HResult & 0xffff) is 5 or 32 or 33)
+            {
+                await Task.Delay(50 << attempt, token).ConfigureAwait(false);
+            }
         }
-
-        string failed = Path.Combine(dependencyRoot, $"failed-{Guid.NewGuid():N}");
-        if (Directory.Exists(current))
-        {
-            Directory.Move(current, failed);
-        }
-
-        Directory.Move(previous, current);
-        SafeDeleteDirectory(failed, dependencyRoot);
-        _resolver.Invalidate();
-        await Task.CompletedTask.ConfigureAwait(false);
-        return true;
     }
 
     private static async Task CopyFileAsync(

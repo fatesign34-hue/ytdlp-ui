@@ -1,5 +1,7 @@
 # IDM Ultra V3 Pro 3.0.3 release verification
 
+> Historical record for 3.0.3 only. Its test counts, filenames and pending checks are not 3.1.0 results. See [Build and release](build-and-release.md) for the current procedure.
+
 Target: IDM Ultra V3 Pro 3.0.3 / .NET 10 / WPF / win-x64
 
 This document separates automated release evidence from manual runtime evidence. A pending manual item must not be described as passed.

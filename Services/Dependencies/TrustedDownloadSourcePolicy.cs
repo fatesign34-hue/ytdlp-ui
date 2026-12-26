@@ -7,15 +7,14 @@ public sealed class TrustedDownloadSourcePolicy
         ("github.com", "/yt-dlp/yt-dlp/releases/download/"),
         ("github.com", "/denoland/deno/releases/download/"),
         ("github.com", "/aria2/aria2/releases/download/"),
-        ("www.gyan.dev", "/ffmpeg/builds/packages/")
+        ("github.com", "/GyanD/codexffmpeg/releases/download/")
     };
 
     private static readonly HashSet<string> RedirectHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "release-assets.githubusercontent.com",
         "objects.githubusercontent.com",
-        "github.com",
-        "www.gyan.dev"
+        "github.com"
     };
 
     public bool IsAllowedInitialUri(Uri uri)

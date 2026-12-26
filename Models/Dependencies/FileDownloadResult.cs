@@ -7,4 +7,7 @@ public sealed record FileDownloadResult(
     long BytesWritten,
     long? ExpectedBytes,
     int Attempts,
-    string? ErrorMessage);
+    string? ErrorMessage)
+{
+    public string? ErrorCode { get; init; }
+}

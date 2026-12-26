@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Windows;
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Logging;
 using Microsoft.Win32;
 
@@ -57,8 +58,8 @@ public partial class LogWindow : Window
 
         SaveFileDialog dialog = new()
         {
-            Title = "导出脱敏诊断包",
-            Filter = "ZIP 诊断包 (*.zip)|*.zip",
+            Title = UiText.Get("ExportLog"),
+            Filter = "ZIP (*.zip)|*.zip",
             FileName = $"IDM_UltraV3Pro-Diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip"
         };
         if (dialog.ShowDialog(this) != true)
@@ -69,11 +70,11 @@ public partial class LogWindow : Window
         try
         {
             await App.Services.Diagnostics.ExportAsync(dialog.FileName);
-            MessageBox.Show("诊断包已导出。包中不包含 Cookie、设置文件、历史 URL 或下载内容。", "诊断包", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(UiText.Get("Exported"), UiText.Get("Diagnostics"), MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception exception)
         {
-            MessageBox.Show(exception.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(exception.Message, UiText.Get("ExportFail"), MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

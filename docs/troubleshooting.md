@@ -9,10 +9,20 @@ Check `%LocalAppData%\IDM_UltraV3Pro\Logs`. Failures before normal logging creat
 Open “依赖管理” and inspect status, detected/target versions and details.
 
 - **Offline/network error:** retry when HTTPS is available or use offline import with the exact pinned asset.
-- **Hash/length mismatch:** do not execute the file. Delete the cached partial file through repair and re-download from the displayed source.
+- **CONNECT_TIMEOUT / READ_TIMEOUT / CONNECTION_LOST / RESPONSE_ENDED:** check connectivity, then choose “Retry failed tools”. After closing the window, use Install missing or install one component. Resume depends on the server and a matching checkpoint. A log entry with hop=0 refers to the original request; higher values indicate validated redirects.
+- **TLS_AUTH / TLS_FAILED:** check system time and certificate trust. Do not disable verification. For HTTP 429 wait before trying again.
+- **Hash/length mismatch or invalid range:** the package is not activated. Retry or import the exact pinned package. Never execute a partial file.
 - **Architecture mismatch:** select the Windows x64 asset.
 - **Version too old:** restore the managed version or update the local manifest through a reviewed release change.
 - **Locked/permission denied:** close other application instances and security scanners that hold the staging file, then retry. No administrator elevation should normally be needed.
+
+## YouTube preview or media request fails (3.1.0 RC1)
+
+- A reset by itself does not identify a TLS failure or an expired session. For an explicit TLS handshake failure check the network and proxy; for certificate verification check the clock and certificate trust. Never bypass verification. A proxy connection error or HTTP 407 needs a working proxy. A DNS lookup failure needs name resolution. None of those messages is a request for cookies.
+
+- For a connection timeout, check connectivity and any existing Windows proxy. The app can reuse a credential-free loopback HTTP proxy for a YouTube invocation, not a remote or authenticated proxy. It leaves explicit proxy environment settings alone. It does not disable TLS verification.
+- A title and format list only prove that metadata was available. A 403 on the media request is a separate refusal, not evidence that cookies are invalid. Check that saving the video is permitted and review the yt-dlp version in dependency management. Do not disable security checks. For 429, wait before trying again.
+- A definite network or access failure during a single-video quick download stops before assigning a filename or starting a second process. Use Retry after resolving the cause. Resuming a paused download still reuses its original name and partial file.
 
 ## yt-dlp reports login, private, regional or unavailable content
 
@@ -29,6 +39,10 @@ This is expected if aria2 is unavailable, the server rejects range requests, or 
 ## History says the file is missing
 
 History records yt-dlp's final `after_move` path. If the file was moved/deleted externally, the row is marked missing instead of throwing. Re-download creates a new task; deleting a history row never deletes the downloaded file.
+
+## Download completed but the file does not open
+
+Select its history row and check the full path below the table. If the file exists but Windows has no player associated with the extension, open its folder and use **Open with**, or choose a player in Windows Default apps. If access is denied, check the file permissions. Neither case needs a second download.
 
 ## Settings/history/statistics JSON is corrupt
 

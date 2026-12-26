@@ -1,5 +1,19 @@
 # Privacy
 
+## Single-media preview (3.1.0 development)
+
+Choosing preview launches yt-dlp with the configured authentication policy for a metadata request.
+Cancelling stops the operation but cannot undo requests already made. A preview may fetch a cover
+from the listed YouTube, Vimeo or Bilibili image hosts in `Views/PreviewCover.cs` over HTTPS.
+That separate image request does not send browser cookies or default credentials, follow redirects,
+or write an image cache. The host receives a normal request including the thumbnail URL and client IP.
+Images are limited to 3 MiB and 4096 pixels per side, with a six-second request timeout.
+Saving a cover beside the media is a separate, explicit download option.
+
+Preset selection, filtering, recommendations and filename checks are local. They do not
+contact a translation or recommendation service. Retrying a preview sends a new metadata
+request; opening cookie settings does not enable authentication or start a download.
+
 IDM Ultra V3 Pro is a local desktop application. It does not implement analytics, advertising, a cloud account or application telemetry.
 
 ## Data processed locally
@@ -8,6 +22,7 @@ IDM Ultra V3 Pro is a local desktop application. It does not implement analytics
 - download task metadata, timestamps, engine/format, result status and final output path;
 - aggregate download counts, bytes and durations;
 - bounded application/task logs;
+- under Cache/Dependencies, pinned packages and optional interrupted package checkpoints (partial bytes, hashed pin identity, byte count, prefix checksum and optional strong ETag). Checkpoints older than seven days are not resumed. No signed redirect URLs are stored in these records;
 - optional clipboard URLs while clipboard monitoring is explicitly enabled;
 - optional Cookie file path or browser source selection when Cookie use is explicitly enabled.
 
@@ -28,6 +43,8 @@ The redactor removes Cookie arguments, Authorization values, common token/sessio
 ## Network connections
 
 - User-entered HTTPS endpoints are contacted only when the user requests metadata or a download.
+- For supported HTTPS YouTube hosts, the app can pass the existing Windows-selected local HTTP proxy to yt-dlp via `--proxy`. It applies to the whole tool invocation, including media requests. Only loopback addresses without embedded credentials, paths, queries or fragments qualify. The app does not configure a proxy, change Windows settings or persist this address. The endpoint is visible in the child process arguments.
+- Explicit HTTP(S)/ALL proxy environment settings, a matching NO_PROXY entry or a Windows bypass for the input URL leave yt-dlp's routing unchanged. Other sites retain their existing behavior.
 - Fixed dependency release endpoints are contacted only after the user confirms installation/update/repair.
 - Redirects remain HTTPS and are validated against the operation's security policy.
 

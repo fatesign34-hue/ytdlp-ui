@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Logging;
@@ -13,7 +14,10 @@ public sealed class DownloadQueueService : IDownloadQueueService
     private const int MaximumWorkers = 16;
     private static readonly TimeSpan SessionStopTimeout = TimeSpan.FromSeconds(15);
 
-    private readonly Channel<DownloadTask> _channel;
+    // A cancelled queue entry may still be waiting at the concurrency gate when its task is retried.
+    private sealed record QueuedDownload(DownloadTask Task, Guid AttemptId, CancellationToken Cancellation);
+
+    private readonly Channel<QueuedDownload> _channel;
     private readonly Dictionary<DownloadEngineType, IDownloadEngine> _engines;
     private readonly ISettingsService _settings;
     private readonly IUiDispatcher _dispatcher;
@@ -21,12 +25,15 @@ public sealed class DownloadQueueService : IDownloadQueueService
     private readonly DynamicConcurrencyGate _gate;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly ConcurrentDictionary<Guid, DownloadTask> _taskIndex = new();
-    private readonly ConcurrentDictionary<Guid, byte> _queued = new();
+    private readonly ConcurrentDictionary<Guid, Guid> _queued = new();
     private readonly ConcurrentDictionary<Guid, byte> _running = new();
     private readonly ConcurrentDictionary<Guid, ActiveDownloadSession> _activeSessions = new();
     private readonly ConcurrentDictionary<(Guid Id, int Retry), byte> _terminalNotifications = new();
     private readonly ObservableCollection<DownloadTask> _mutableTasks = new();
     private readonly OutputStemReservation _outputStems = new();
+    private readonly ConditionalWeakTable<DownloadTask, PreviewStamp> _previews = new();
+    private readonly TimeProvider _clock;
+    private int _settingsRevision;
     private readonly Task[] _workers;
     private int _queuePaused;
     private int _stopped;
@@ -35,14 +42,16 @@ public sealed class DownloadQueueService : IDownloadQueueService
         IEnumerable<IDownloadEngine> engines,
         ISettingsService settings,
         IUiDispatcher dispatcher,
-        ILoggingService logging)
+        ILoggingService logging,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _engines = engines.ToDictionary(engine => engine.EngineType);
         _settings = settings;
         _dispatcher = dispatcher;
         _logging = logging;
         _gate = new DynamicConcurrencyGate(settings.Current.MaxConcurrentDownloads);
-        _channel = Channel.CreateUnbounded<DownloadTask>(new UnboundedChannelOptions
+        _channel = Channel.CreateUnbounded<QueuedDownload>(new UnboundedChannelOptions
         {
             AllowSynchronousContinuations = false,
             SingleReader = false,
@@ -67,6 +76,58 @@ public sealed class DownloadQueueService : IDownloadQueueService
 
     public int QueuedCount => _queued.Count;
 
+    private sealed record PreviewStamp(string Url, int SettingsRevision, long Timestamp);
+
+    /// <summary>Resolve one unqueued task. Never retain extractor JSON or signed resource URLs in the cache.</summary>
+    public async Task<MediaInfo> PreviewMediaAsync(DownloadTask task, CancellationToken cancellationToken)
+    {
+        ThrowIfStopped();
+        if (task.Status != DownloadStatus.Created || task.EngineType != DownloadEngineType.YtDlp
+            || task.DownloadPlaylist || task.DownloadMode == DownloadMode.DirectFile)
+        {
+            throw new InvalidOperationException(UiText.Get("SingleOnly"));
+        }
+
+        string url = task.Url;
+        if (!UrlValidator.TryValidateHttps(url, out _, out string error))
+        {
+            throw new ArgumentException(error);
+        }
+
+        _previews.Remove(task);
+        int revision = Volatile.Read(ref _settingsRevision);
+        task.IsSingleMediaPreview = true;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        IDownloadEngine engine = _engines[DownloadEngineType.YtDlp];
+        MediaInfo? info = await Task.Run(() => engine.GetMediaInfoAsync(task, linked.Token), linked.Token);
+        linked.Token.ThrowIfCancellationRequested();
+        if (info is null || info.IsPlaylist)
+        {
+            throw new InvalidOperationException(UiText.Get("PlaylistHint"));
+        }
+
+        if (task.Status != DownloadStatus.Created || url != task.Url || revision != Volatile.Read(ref _settingsRevision))
+        {
+            throw new InvalidOperationException(UiText.Get("Stale"));
+        }
+
+        task.ApplyMetadata(info with { ThumbnailUrl = null });
+        _previews.AddOrUpdate(task, new PreviewStamp(url, revision, _clock.GetTimestamp()));
+        return info;
+    }
+
+    public Task<string> PreviewOutputStemAsync(string folder, string title, CancellationToken cancellationToken) =>
+        Task.Run(() => _outputStems.Preview(folder, title, cancellationToken), cancellationToken);
+
+    private bool ConsumePreview(DownloadTask task)
+    {
+        return _previews.Remove(task, out PreviewStamp? stamp)
+            && task.IsSingleMediaPreview && !task.DownloadPlaylist && task.RetryCount == 0
+            && task.EngineType == DownloadEngineType.YtDlp && task.Url == stamp.Url
+            && stamp.SettingsRevision == Volatile.Read(ref _settingsRevision)
+            && _clock.GetElapsedTime(stamp.Timestamp) < TimeSpan.FromMinutes(5);
+    }
+
     public async Task EnqueueAsync(DownloadTask task, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(task);
@@ -89,10 +150,9 @@ public sealed class DownloadQueueService : IDownloadQueueService
             await _dispatcher.InvokeAsync(() => _mutableTasks.Add(task), cancellationToken).ConfigureAwait(false);
         }
 
-        _queued[task.Id] = 0;
         try
         {
-            await _channel.Writer.WriteAsync(task, cancellationToken).ConfigureAwait(false);
+            await WriteQueuedAsync(task, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -113,7 +173,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
         ArgumentNullException.ThrowIfNull(task);
         if (!task.CanCancel)
         {
-            return Task.FromResult(TaskOperationResult.Failure("该任务当前不能取消。"));
+            return Task.FromResult(TaskOperationResult.Localized(false, "NoCancel"));
         }
 
         if (task.Status == DownloadStatus.Paused)
@@ -122,20 +182,20 @@ public sealed class DownloadQueueService : IDownloadQueueService
             task.MarkCancelled();
             NotifyTerminalOnce(task, null);
             RaiseQueueChanged();
-            return Task.FromResult(TaskOperationResult.Success("已取消暂停中的任务；临时文件保持不变。"));
+            return Task.FromResult(TaskOperationResult.Localized(true, "CancelledPaused"));
         }
 
         if (_activeSessions.TryGetValue(task.Id, out ActiveDownloadSession? session))
         {
             if (!session.TryRequestStop(DownloadStopReason.Cancel))
             {
-                return Task.FromResult(TaskOperationResult.Failure("任务已经在停止、暂停或取消过程中。"));
+                return Task.FromResult(TaskOperationResult.Localized(false, "Busy"));
             }
 
             task.RequestCancellation();
             session.Cancel();
             RaiseQueueChanged();
-            return Task.FromResult(TaskOperationResult.Success("已请求取消任务。"));
+            return Task.FromResult(TaskOperationResult.Localized(true, "CancelRequested"));
         }
 
         task.RequestCancellation();
@@ -148,7 +208,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
         }
 
         RaiseQueueChanged();
-        return Task.FromResult(TaskOperationResult.Success("已请求取消任务。"));
+        return Task.FromResult(TaskOperationResult.Localized(true, "CancelRequested"));
     }
 
     public async Task<TaskOperationResult> RetryAsync(
@@ -160,14 +220,25 @@ public sealed class DownloadQueueService : IDownloadQueueService
         bool isRetry = task.Status is DownloadStatus.Failed or DownloadStatus.Cancelled;
         if (!isRetry && task.Status != DownloadStatus.WaitingForDependency)
         {
-            return TaskOperationResult.Failure("只有失败、取消或等待依赖的任务可以重新排队。");
+            return TaskOperationResult.Localized(false, "NoRetry");
         }
 
-        task.PrepareForQueue(isRetry);
-        _queued[task.Id] = 0;
-        await _channel.Writer.WriteAsync(task, cancellationToken).ConfigureAwait(false);
+        if (_activeSessions.TryGetValue(task.Id, out ActiveDownloadSession? previous))
+        {
+            await previous.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            ThrowIfStopped();
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!task.CanRetry && task.Status != DownloadStatus.WaitingForDependency)
+        {
+            return TaskOperationResult.Localized(false, "NoRetry");
+        }
+
+        task.PrepareForQueue(task.CanRetry);
+        await WriteQueuedAsync(task, _shutdown.Token).ConfigureAwait(false);
         RaiseQueueChanged();
-        return TaskOperationResult.Success("任务已重新加入队列。");
+        return TaskOperationResult.Localized(true, "Requeued");
     }
 
     public async Task<TaskOperationResult> PauseAsync(DownloadTask task)
@@ -177,17 +248,17 @@ public sealed class DownloadQueueService : IDownloadQueueService
 
         if (!task.CanPause)
         {
-            return TaskOperationResult.Failure("当前任务不处于可暂停的 yt-dlp 下载阶段。");
+            return TaskOperationResult.Localized(false, "NoPause");
         }
 
         if (!_activeSessions.TryGetValue(task.Id, out ActiveDownloadSession? session))
         {
-            return TaskOperationResult.Failure("没有找到任务的活动下载会话。");
+            return TaskOperationResult.Localized(false, "NoSession");
         }
 
         if (!session.TryRequestStop(DownloadStopReason.Pause))
         {
-            return TaskOperationResult.Failure("任务已经在停止、暂停或取消过程中。");
+            return TaskOperationResult.Localized(false, "Busy");
         }
 
         session.Cancel();
@@ -198,13 +269,13 @@ public sealed class DownloadQueueService : IDownloadQueueService
         }
         catch (TimeoutException)
         {
-            return TaskOperationResult.Failure("暂停请求已发送，但下载进程未在限定时间内退出。请查看任务日志。");
+            return TaskOperationResult.Localized(false, "PauseTimeout");
         }
 
         return task.Status switch
         {
-            DownloadStatus.Paused => TaskOperationResult.Success("任务已软暂停，临时文件已保留。"),
-            DownloadStatus.Completed => TaskOperationResult.Success("任务在暂停请求生效前已经完成。"),
+            DownloadStatus.Paused => TaskOperationResult.Localized(true, "SoftPaused"),
+            DownloadStatus.Completed => TaskOperationResult.Localized(true, "AlreadyDone"),
             _ => TaskOperationResult.Failure($"暂停结束后任务状态为 {task.Status}。")
         };
     }
@@ -216,20 +287,19 @@ public sealed class DownloadQueueService : IDownloadQueueService
 
         if (!task.CanResume)
         {
-            return TaskOperationResult.Failure("该任务当前不处于已暂停状态。");
+            return TaskOperationResult.Localized(false, "NotPaused");
         }
 
         if (_activeSessions.ContainsKey(task.Id) || _running.ContainsKey(task.Id))
         {
-            return TaskOperationResult.Failure("该任务仍存在活动运行会话，暂时不能恢复。");
+            return TaskOperationResult.Localized(false, "Running");
         }
 
         task.PrepareForResume();
-        _queued[task.Id] = 0;
 
         try
         {
-            await _channel.Writer.WriteAsync(task, _shutdown.Token).ConfigureAwait(false);
+            await WriteQueuedAsync(task, _shutdown.Token).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is OperationCanceledException or ChannelClosedException)
         {
@@ -241,11 +311,11 @@ public sealed class DownloadQueueService : IDownloadQueueService
             }
 
             RaiseQueueChanged();
-            return TaskOperationResult.Failure("队列正在停止，无法恢复任务。");
+            return TaskOperationResult.Localized(false, "Stopping");
         }
 
         RaiseQueueChanged();
-        return TaskOperationResult.Success("任务已重新加入队列，将尝试从已有临时文件继续。");
+        return TaskOperationResult.Localized(true, "Resuming");
     }
 
     public void PauseQueue()
@@ -373,33 +443,40 @@ public sealed class DownloadQueueService : IDownloadQueueService
         }
     }
 
+    private ValueTask WriteQueuedAsync(DownloadTask task, CancellationToken cancellationToken)
+    {
+        var entry = new QueuedDownload(task, task.AttemptId, task.CancellationToken);
+        _queued[task.Id] = entry.AttemptId;
+        return _channel.Writer.WriteAsync(entry, cancellationToken);
+    }
+
     private async Task WorkerAsync(CancellationToken cancellationToken)
     {
         try
         {
-            await foreach (DownloadTask task in _channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            await foreach (QueuedDownload work in _channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (task.Status != DownloadStatus.Queued)
+                DownloadTask task = work.Task;
+                var entry = new KeyValuePair<Guid, Guid>(task.Id, work.AttemptId);
+                if (work.Cancellation.IsCancellationRequested || task.Status != DownloadStatus.Queued)
                 {
-                    _queued.TryRemove(task.Id, out _);
+                    _queued.TryRemove(entry);
                     continue;
                 }
 
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                     cancellationToken,
-                    task.CancellationToken);
+                    work.Cancellation);
                 IDisposable? lease = null;
                 ActiveDownloadSession? session = null;
 
                 try
                 {
                     lease = await _gate.AcquireAsync(linked.Token).ConfigureAwait(false);
-                    if (task.Status != DownloadStatus.Queued)
+                    if (linked.IsCancellationRequested || task.Status != DownloadStatus.Queued || !_queued.TryRemove(entry))
                     {
                         continue;
                     }
-
-                    _queued.TryRemove(task.Id, out _);
 
                     session = new ActiveDownloadSession(
                         CancellationTokenSource.CreateLinkedTokenSource(linked.Token));
@@ -410,6 +487,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
                         throw new InvalidOperationException("Task already has an active download session.");
                     }
 
+                    linked.Token.ThrowIfCancellationRequested();
                     _running[task.Id] = 0;
                     RaiseQueueChanged();
                     await ExecuteTaskAsync(task, session).ConfigureAwait(false);
@@ -417,7 +495,10 @@ public sealed class DownloadQueueService : IDownloadQueueService
                 catch (OperationCanceledException)
                     when (linked.IsCancellationRequested || session?.Cancellation.IsCancellationRequested == true)
                 {
-                    HandleInterruptedTask(task, session);
+                    if (session is not null && task.AttemptId == work.AttemptId)
+                    {
+                        HandleInterruptedTask(task, session);
+                    }
                 }
                 catch (Exception exception)
                 {
@@ -434,17 +515,17 @@ public sealed class DownloadQueueService : IDownloadQueueService
                 }
                 finally
                 {
-                    lease?.Dispose();
-                    _queued.TryRemove(task.Id, out _);
-                    _running.TryRemove(task.Id, out _);
+                    _queued.TryRemove(entry);
 
                     if (session is not null)
                     {
+                        _running.TryRemove(task.Id, out _);
                         _activeSessions.TryRemove(task.Id, out _);
                         session.Completion.TrySetResult(true);
                         session.Dispose();
                     }
 
+                    lease?.Dispose();
                     RaiseQueueChanged();
                 }
             }
@@ -474,6 +555,10 @@ public sealed class DownloadQueueService : IDownloadQueueService
         {
             task.AppendInfo("恢复任务：已跳过重复媒体信息预检，直接尝试从已有临时文件继续。");
         }
+        else if (ConsumePreview(task))
+        {
+            task.AppendInfo("已复用本次预览的媒体信息。");
+        }
         else
         {
             try
@@ -493,6 +578,13 @@ public sealed class DownloadQueueService : IDownloadQueueService
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 HandleInterruptedTask(task, session);
+                return;
+            }
+            catch (MediaPreflightException exception)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                task.MarkFailed(exception.Code, exception.Message);
+                NotifyTerminalOnce(task, DownloadEngineResult.Failed(exception.Code, exception.Message));
                 return;
             }
             catch (Exception exception)
@@ -638,6 +730,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
 
     private void OnSettingsChanged(object? sender, AppSettings settings)
     {
+        Interlocked.Increment(ref _settingsRevision);
         _gate.SetLimit(settings.MaxConcurrentDownloads);
         RaiseQueueChanged();
     }

@@ -1,3 +1,4 @@
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Models.Dependencies;
 
 namespace IDM_UltraV3Pro.ViewModels;
@@ -25,7 +26,7 @@ public sealed class DependencyItemViewModel : ObservableObject
 
     public bool Required => Descriptor.Required;
 
-    public string RequirementText => Required ? "必需" : "可选";
+    public string RequirementText => Required ? UiText.Get("Required") : UiText.Get("Optional");
 
     public string SourceUri => Descriptor.SourceUri.ToString();
 
@@ -45,13 +46,13 @@ public sealed class DependencyItemViewModel : ObservableObject
 
     public string StatusText => Status switch
     {
-        DependencyStatusKind.Ready => "已验证",
-        DependencyStatusKind.Missing => "未安装",
-        DependencyStatusKind.Outdated => "需要更新",
-        DependencyStatusKind.Invalid => "校验失败",
-        DependencyStatusKind.Installing => "安装中",
-        DependencyStatusKind.Failed => "失败",
-        _ => "待检查"
+        DependencyStatusKind.Ready => UiText.Get("Verified"),
+        DependencyStatusKind.Missing => UiText.Get("Missing"),
+        DependencyStatusKind.Outdated => UiText.Get("Outdated"),
+        DependencyStatusKind.Invalid => UiText.Get("Invalid"),
+        DependencyStatusKind.Installing => UiText.Get("Installing"),
+        DependencyStatusKind.Failed => UiText.Get("Failed"),
+        _ => UiText.Get("Unchecked")
     };
 
     public string CurrentVersion
@@ -89,22 +90,38 @@ public sealed class DependencyItemViewModel : ObservableObject
 
     public void ApplyProgress(DependencyInstallProgress progress)
     {
-        Status = DependencyStatusKind.Installing;
-        IsBusy = true;
-        Progress = progress.Percentage ?? Progress;
-        Message = progress.Message;
+        IsBusy = progress.Stage is not (DependencyInstallStage.Completed or DependencyInstallStage.Failed or DependencyInstallStage.Cancelled);
+        if (progress.Stage == DependencyInstallStage.Completed)
+        {
+            Status = DependencyStatusKind.Ready;
+            CurrentVersion = TargetVersion;
+            Progress = 100;
+            Message = UiText.Get("Verified");
+            return;
+        }
+
+        Status = IsBusy ? DependencyStatusKind.Installing : DependencyStatusKind.Failed;
+        Progress = progress.Percentage ?? (progress.Stage == DependencyInstallStage.Checking ? 0 : Progress);
+        Message = progress.BytesReceived > 0 && progress.TotalBytes > 0
+            ? $"{progress.Message} {progress.BytesReceived / 1048576d:0.0} / {progress.TotalBytes / 1048576d:0.0} MiB".Trim()
+            : progress.Message;
     }
 
     public void ApplyResult(DependencyInstallResult result)
     {
         IsBusy = false;
-        Progress = result.Success ? 100 : Progress;
-        Status = result.Success
-            ? DependencyStatusKind.Ready
-            : result.Cancelled ? DependencyStatusKind.Unknown : DependencyStatusKind.Failed;
-        CurrentVersion = result.InstalledVersion?.ToString() ?? CurrentVersion;
-        Message = result.Success
-            ? $"安装与版本验证通过；签名状态：{result.AuthenticodeStatus}。"
-            : result.ErrorMessage ?? (result.Cancelled ? "操作已取消。" : "安装失败。");
+        // Keep the verified disk status even if an attempted update failed.
+        if (result.Success)
+        {
+            Message = UiText.Format("Signature", result.AuthenticodeStatus);
+            return;
+        }
+
+        string detail = result.Cancelled ? UiText.Get("Cancelled") : result.ErrorMessage ?? UiText.Get("FailedInstall");
+        Message = $"{result.ErrorCode} · {detail}";
+        if (result.RolledBack)
+        {
+            Message += $" · {UiText.Get("ToolRestored")}";
+        }
     }
 }

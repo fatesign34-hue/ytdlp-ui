@@ -5,7 +5,7 @@
 - Windows 10 or 11 x64
 - PowerShell 7 (pwsh)
 - .NET SDK 10.0.302 or a compatible 10.0 patch selected by `global.json`
-- Inno Setup 6 for installer compilation
+- Inno Setup 6 for installer compilation; use [6.6.1 or later](https://jrsoftware.org/files/is6-whatsnew.htm) for the [notimestamp flag](https://jrsoftware.org/inno-setup/documentation/topic_filessection.htm). Older compilers keep local file timestamps.
 - Optional configured signing tool/certificate for production signing
 
 All scripts resolve the repository from `$PSScriptRoot`, stop on failures and can be called from any working directory. Outputs and the local NuGet cache are under `artifacts`; no script contains a developer-specific path.
@@ -18,15 +18,15 @@ Set-Location "<project-root>"
 .\scripts\restore.ps1
 dotnet format .\IDM_UltraV3Pro.slnx --verify-no-changes --no-restore
 dotnet build .\IDM_UltraV3Pro.slnx -c Debug --no-restore
-& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Debug\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 79
+& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Debug\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 179
 dotnet build .\IDM_UltraV3Pro.slnx -c Release --no-restore
-& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Release\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 79
+& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Release\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 179
 .\scripts\publish.ps1 -Runtime win-x64 -NoRestore
 .\scripts\build-installer.ps1 -SkipPublish
-.\scripts\package-source.ps1 -Version 3.0.3
+.\scripts\package-source.ps1 -Version 3.1.0
 ```
 
-The test projects use Microsoft Testing Platform. In this configuration, plain `dotnet test` can discover zero tests and exit with code 5; that output is neither a pass nor an acceptable release check. The direct Debug and Release executables above must each report 79 discovered tests, 79 passed, 0 failed and 0 skipped. `scripts\test.ps1` provides the same guarded entry point and accepts `-MinimumExpectedTests 79`.
+The test projects use Microsoft Testing Platform. In this configuration, plain `dotnet test` can discover zero tests and exit with code 5; that output is neither a pass nor an acceptable release check. The direct Debug and Release executables above must each report 179 discovered tests, 179 passed, 0 failed and 0 skipped. `scripts\test.ps1` provides the same guarded entry point and accepts `-MinimumExpectedTests 179`.
 
 For CI or controlled release, restore with the checked-in lock files:
 
@@ -47,10 +47,20 @@ The Windows publish tree includes runtime license files under `Notices/`.
 - intermediates: `artifacts\obj\<project>`
 - test reports: `artifacts\test-results\<configuration>`
 - self-contained publish: `artifacts\publish\win-x64`
-- installer: `artifacts\installer\IDM_UltraV3Pro_Setup_3.0.3.exe`
-- source archive: `artifacts\source\IDM_UltraV3Pro-3.0.3-source.zip`
+- installer: `artifacts\installer\IDM_UltraV3Pro_Setup_3.1.0.exe`
+- source archive: `artifacts\source\IDM_UltraV3Pro-3.1.0-source.zip`
 
 The publish profile enables self-contained single-file publishing, keeps trimming and ReadyToRun disabled, and targets `win-x64`. “Single-file” applies to managed application/runtime bundling; the complete publish directory remains the deployable unit because WPF/native sidecars and copied notice/manifest files may exist.
+
+For local RC1 the numeric product version stays 3.1.0; the main window displays 3.1.0-rc.1. The installer uses its own English defaults plus project-provided Simplified Chinese messages in `installer/ChineseSimplified.isl`. Untranslated diagnostic messages fall back to English. Test both languages and check upgrade, uninstall and downgrade refusal in an isolated Windows environment. The test script uses a fresh report directory per run and rejects skipped tests.
+
+### Upgrade shortcut regression
+
+In a disposable guest, install 3.0.3 to a custom folder and enable its desktop shortcut. Upgrade in English, then repeat in Simplified Chinese. Check that the original install path and desktop choice survive, and that exactly one Start menu uninstall link points to the registered uninstaller. Repeat from a machine already containing the two old links. If the opposite-language link points elsewhere or carries custom arguments, verify its bytes are preserved. A conflicting destination must not be overwritten. Verify default uninstall preserves downloaded files, settings, tools and history. Use synthetic data only.
+
+## Comparing two clean builds
+
+Use the same source bytes, .NET SDK patch, runtime packs and PowerShell version. Build from two different absolute directories with separate, initially empty output trees. Compare the published EXE and every sidecar by relative path, length and SHA-256. Release maps the checkout root to a fixed compiler path; Debug keeps local paths for breakpoints. The source packager sorts normalized paths ordinally and sets each ZIP entry's timestamp to 1980-01-01. Verify entry names and contents too: timestamps are not provenance. Compare installer hashes separately; matching application binaries alone do not establish identical installers.
 
 ## Installer signing hook
 

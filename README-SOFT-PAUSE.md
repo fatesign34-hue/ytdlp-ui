@@ -1,8 +1,8 @@
-# IDM Ultra V3 Pro 3.0.3：yt-dlp 软暂停与恢复
+# IDM Ultra V3 Pro 3.1.0 RC1：yt-dlp 软暂停与恢复
 
 ## 适用范围
 
-软暂停是 IDM Ultra V3 Pro 3.0.3 中 `YtDlpDownloadEngine` 的正式能力，不再作为需要手工覆盖文件的补丁分发。
+本文对应当前 3.1.0 候选源码。软暂停由 `YtDlpDownloadEngine` 实现，旧版的[验收记录](docs/final-verification.md)只适用于 3.0.3。
 
 保持不变：
 
@@ -38,12 +38,12 @@
 
 ```powershell
 Set-Location "<project-root>"
-dotnet restore ".\IDM_UltraV3Pro.slnx"
-dotnet build ".\IDM_UltraV3Pro.slnx" --configuration Debug --nologo
-& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Debug\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 79
+.\scripts\restore.ps1
+.\scripts\test.ps1 -Configuration Debug -NoRestore
+.\scripts\test.ps1 -Configuration Release -NoRestore
 ```
 
-当前测试宿主是 Microsoft Testing Platform。若普通 `dotnet test` 显示 0 项并以退出码 5 结束，应停止并改用上述真实测试可执行文件，不能把它报告为通过。
+当前测试宿主是 Microsoft Testing Platform。若普通 `dotnet test` 显示 0 项并以退出码 5 结束，应停止并改用上述脚本调用的真实测试可执行文件，不能把它报告为通过。
 
 ## 真实运行验收
 
@@ -54,4 +54,4 @@ dotnet build ".\IDM_UltraV3Pro.slnx" --configuration Debug --nologo
 5. 观察下载是否从已有进度续传，而不是从 0 开始。
 6. 完成后确认文件按钮、目录按钮、历史记录均指向 `after_move` 返回的真实最终路径。
 
-截至 3.0.3 发布整理，自动测试已覆盖状态机、metadata 跳过、committed stem 复用和冲突保留；真实站点的暂停/恢复续传结果仍必须由人工验收单独确认。
+自动测试涵盖状态机、跳过重复预检、固定文件名和重名处理。真实续传需单独验证：比对暂停时的临时文件与成品前缀、恢复后首个字节计数、日志和最终路径。不得据此推断所有站点都支持续传。

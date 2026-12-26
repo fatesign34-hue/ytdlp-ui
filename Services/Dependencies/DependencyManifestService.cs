@@ -104,6 +104,12 @@ public sealed class DependencyManifestService : IDependencyManifestService
 
     private void ValidateDescriptor(DependencyDescriptor descriptor, ISet<string> executableIds)
     {
+        if (!Regex.IsMatch(descriptor.Id, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z") || descriptor.Id.EndsWith('.')
+            || descriptor.ExpectedSizeBytes is <= 0)
+        {
+            throw new InvalidDataException("Invalid dependency identifier or package size.");
+        }
+
         if (!executableIds.Add(descriptor.Id))
         {
             throw new InvalidDataException($"Duplicate dependency or executable id: {descriptor.Id}.");
@@ -130,6 +136,7 @@ public sealed class DependencyManifestService : IDependencyManifestService
             throw new InvalidDataException($"Dependency '{descriptor.Id}' has an invalid SHA-256 value.");
         }
 
+        ValidateRelativePath(descriptor.FileName, descriptor.Id);
         if (!string.Equals(descriptor.FileName, Path.GetFileName(descriptor.FileName), StringComparison.Ordinal)
             || descriptor.FileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
@@ -164,8 +171,10 @@ public sealed class DependencyManifestService : IDependencyManifestService
     private static void ValidateRelativePath(string relativePath, string executableId)
     {
         if (string.IsNullOrWhiteSpace(relativePath)
-            || Path.IsPathFullyQualified(relativePath)
-            || relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains(".."))
+            || Path.IsPathRooted(relativePath)
+            || relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ')
+                             || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
         {
             throw new InvalidDataException($"Executable '{executableId}' has an unsafe relative path.");
         }

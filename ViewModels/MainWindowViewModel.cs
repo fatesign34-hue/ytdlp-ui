@@ -1,11 +1,12 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using IDM_UltraV3Pro.AppServices;
 using IDM_UltraV3Pro.Downloads;
+using IDM_UltraV3Pro.Infrastructure;
+using IDM_UltraV3Pro.Logging;
 using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Models.Dependencies;
 
@@ -17,44 +18,54 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private readonly SynchronizationContext _uiContext;
 
     private string _urlInput = string.Empty;
-    private string _statusMessage = "正在初始化…";
-    private string _dependencySummary = "正在检查下载组件…";
+    private Func<string> _message = () => UiText.Get("Initializing");
+    private Guid? _queueNoticeId;
+    private Func<string> _summary = () => UiText.Get("Checking");
     private string _pendingClipboardUrl = string.Empty;
 
     private DownloadMode _selectedMode;
+    private MediaPreset _preset;
+    private bool _changingPreset;
+    private string _previewError = string.Empty;
+    private string? _previewErrorKey;
     private string _selectedResolution;
     private string _selectedContainer;
+    private string _selectedAudioFormat;
+    private string _downloadFolder;
+    private AppSettings _defaults;
+    private CancellationTokenSource? _preview;
+    private Task<MediaInfo>? _pendingPreview;
 
     private bool _dependenciesReady;
     private bool _clipboardNoticeVisible;
 
-    private int _runningCount;
-    private int _queuedCount;
-    private int _historyCount;
-
-    private long _totalDownloads;
-    private long _successfulDownloads;
-    private long _totalBytes;
-
-    private double _averageSpeed;
     private bool _disposed;
 
     public MainWindowViewModel(ApplicationServices services)
     {
         _services = services;
-        _uiContext = SynchronizationContext.Current ?? new SynchronizationContext();
+        _uiContext = SynchronizationContext.Current ??
+            new System.Windows.Threading.DispatcherSynchronizationContext();
 
-        AppSettings settings = services.Settings.Current;
+        AppSettings settings = _defaults = services.Settings.Current;
 
         _selectedMode = settings.DefaultDownloadMode;
         _selectedResolution = settings.PreferredResolution;
         _selectedContainer = settings.PreferredVideoContainer;
+        _selectedAudioFormat = settings.PreferredAudioFormat;
+        _downloadFolder = settings.DownloadPath;
+        TaskList = new TaskListViewModel(Tasks);
 
         AddUrlCommand = new AsyncRelayCommand(
-            AddUrlAsync,
+            () => AddUrlAsync(false),
             CanAddUrl,
             ReportError);
 
+        PreviewCommand = new AsyncRelayCommand(
+            () => AddUrlAsync(true),
+            () => CanAddUrl() && SelectedMode != DownloadMode.DirectFile,
+            ReportError);
+        StopPreviewCommand = new RelayCommand(() => _preview?.Cancel());
         PasteCommand = new RelayCommand(PasteFromClipboard);
 
         PauseQueueCommand = new RelayCommand(PauseQueue);
@@ -113,7 +124,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         AcceptClipboardCommand = new AsyncRelayCommand(
             AcceptClipboardAsync,
-            () => ClipboardNoticeVisible,
+            () => ClipboardNoticeVisible && !IsPreviewing,
             ReportError);
 
         DismissClipboardCommand = new RelayCommand(
@@ -131,6 +142,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         OpenSettingsCommand = NavigationCommand(
             MainWindowRequest.Settings);
 
+        CookieSettingsCommand = NavigationCommand(MainWindowRequest.CookieSettings);
+
         OpenLogsCommand = NavigationCommand(
             MainWindowRequest.Logs);
 
@@ -145,11 +158,10 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         services.DownloadQueue.QueueChanged += OnQueueChanged;
-        services.History.Changed += OnPersistentDataChanged;
-        services.Statistics.Changed += OnPersistentDataChanged;
-        services.Settings.SettingsChanged += OnSettingsChanged;
 
-        RefreshCounts();
+        services.Settings.SettingsChanged += OnSettingsChanged;
+        UiText.Current.PropertyChanged += OnLanguageChanged;
+
         RefreshTaskCommandStates();
     }
 
@@ -157,31 +169,99 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     public event EventHandler<DownloadTask>? TaskLogRequested;
 
+    internal Func<MediaSelectionViewModel, bool>? ShowMediaSelection { get; set; }
+
+    public TaskListViewModel TaskList { get; }
+
+    public bool IsPreviewing => _preview != null;
+
+    public bool IsVideo => SelectedMode == DownloadMode.Video;
+
+    public bool IsQueuePaused => _services.DownloadQueue.IsQueuePaused;
+
+    public string DownloadFolder
+    {
+        get => _downloadFolder;
+        set => SetProperty(ref _downloadFolder, value);
+    }
+
     public ReadOnlyObservableCollection<DownloadTask> Tasks =>
         _services.DownloadQueue.Tasks;
 
     public IReadOnlyList<DownloadMode> DownloadModes { get; } =
         Enum.GetValues<DownloadMode>();
 
-    public IReadOnlyList<string> Resolutions { get; } =
-        new[]
-        {
-            "best",
-            "2160",
-            "1440",
-            "1080",
-            "720",
-            "480",
-            "360"
-        };
+    public IReadOnlyList<MediaPreset> Presets { get; } = Enum.GetValues<MediaPreset>();
 
-    public IReadOnlyList<string> Containers { get; } =
-        new[]
+    public MediaPreset Preset
+    {
+        get => _preset;
+        set
         {
-            "mp4",
-            "mkv",
-            "webm"
-        };
+            if (_preset == value || !Presets.Contains(value))
+            {
+                return;
+            }
+
+            _changingPreset = true;
+            try
+            {
+                switch (value)
+                {
+                    case MediaPreset.OriginalAudio:
+                    case MediaPreset.Mp3Audio:
+                        SelectedMode = DownloadMode.AudioOnly;
+                        SelectedAudioFormat = value == MediaPreset.OriginalAudio ? "best" : "mp3";
+                        break;
+                    case MediaPreset.BestQuality:
+                    case MediaPreset.Mp4FullHd:
+                    case MediaPreset.SaveSpace:
+                    case MediaPreset.Compatibility:
+                        SelectedMode = value == MediaPreset.Compatibility ? DownloadMode.BestCompatible : DownloadMode.Video;
+                        SelectedContainer = value == MediaPreset.BestQuality ? "mkv" : "mp4";
+                        SelectedResolution = value switch
+                        {
+                            MediaPreset.Mp4FullHd => "1080",
+                            MediaPreset.SaveSpace => "720",
+                            _ => "best"
+                        };
+                        break;
+                }
+
+                SetProperty(ref _preset, value);
+            }
+            finally
+            {
+                _changingPreset = false;
+            }
+        }
+    }
+
+    private void MediaChoiceChanged()
+    {
+        _preview?.Cancel();
+        if (!_changingPreset)
+        {
+            Preset = MediaPreset.Custom;
+        }
+    }
+
+    public IReadOnlyList<string> Resolutions => MediaOptions.Resolutions;
+    public IReadOnlyList<string> Containers => MediaOptions.VideoContainers;
+    public IReadOnlyList<string> AudioFormats => MediaOptions.AudioFormats;
+    public bool IsAudio => SelectedMode == DownloadMode.AudioOnly;
+
+    public string SelectedAudioFormat
+    {
+        get => _selectedAudioFormat;
+        set
+        {
+            if (SetProperty(ref _selectedAudioFormat, value) && IsAudio)
+            {
+                MediaChoiceChanged();
+            }
+        }
+    }
 
     public string UrlInput
     {
@@ -191,7 +271,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _urlInput, value))
             {
-                AddUrlCommand.RaiseCanExecuteChanged();
+                ClearPreviewError();
+                _preview?.Cancel();
+                RefreshAddCommands();
             }
         }
     }
@@ -204,8 +286,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _selectedMode, value))
             {
+                ClearPreviewError();
+                MediaChoiceChanged();
+                OnPropertyChanged(nameof(IsVideo));
+                OnPropertyChanged(nameof(IsAudio));
                 OnPropertyChanged(nameof(CanAddMedia));
-                AddUrlCommand.RaiseCanExecuteChanged();
+                RefreshAddCommands();
             }
         }
     }
@@ -213,25 +299,105 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public string SelectedResolution
     {
         get => _selectedResolution;
-        set => SetProperty(ref _selectedResolution, value);
+        set
+        {
+            if (SetProperty(ref _selectedResolution, value) && IsVideo)
+            {
+                MediaChoiceChanged();
+            }
+        }
     }
 
     public string SelectedContainer
     {
         get => _selectedContainer;
-        set => SetProperty(ref _selectedContainer, value);
+        set
+        {
+            if (SetProperty(ref _selectedContainer, value) && IsVideo)
+            {
+                MediaChoiceChanged();
+            }
+        }
     }
 
-    public string StatusMessage
+    public string PreviewError => _previewErrorKey == null ? _previewError : UiText.Get(_previewErrorKey);
+    public string PreviewDetail => _previewError;
+    public bool HasPreviewError => _previewError.Length != 0;
+
+    private void ClearPreviewError()
     {
-        get => _statusMessage;
-        private set => SetProperty(ref _statusMessage, value);
+        if (HasPreviewError)
+        {
+            _previewErrorKey = null;
+            _previewError = string.Empty;
+            NotifyPreviewError();
+            SetStatus(DependenciesReady ? "Ready" : "ToolsUnavailable");
+        }
     }
 
-    public string DependencySummary
+    private void NotifyPreviewError()
     {
-        get => _dependencySummary;
-        private set => SetProperty(ref _dependencySummary, value);
+        OnPropertyChanged(nameof(PreviewError));
+        OnPropertyChanged(nameof(PreviewDetail));
+        OnPropertyChanged(nameof(HasPreviewError));
+    }
+
+    public string StatusMessage => _message();
+    public string DependencySummary => _summary();
+
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(UiText.Code))
+        {
+            OnPropertyChanged(nameof(StatusMessage));
+            OnPropertyChanged(nameof(DependencySummary));
+            OnPropertyChanged(nameof(PreviewError));
+        }
+    }
+
+    private void SetStatus(string key, params object[] values)
+    {
+        _queueNoticeId = null;
+        _message = () => UiText.Format(key, values);
+        OnPropertyChanged(nameof(StatusMessage));
+    }
+
+    private void SetQueueNotice(DownloadTask task, string key)
+    {
+        SetStatus(key);
+        _queueNoticeId = task.Id;
+        RefreshQueueNotice(task);
+    }
+
+    private void RefreshQueueNotice(DownloadTask task)
+    {
+        // Do not overwrite a newer notification (for example, a failed preview for another link).
+        if (_queueNoticeId != task.Id || !(task.IsCompleted || task.IsFailed || task.IsCancelled))
+        {
+            return;
+        }
+
+        _queueNoticeId = null;
+        string key = task.IsCompleted && task.ErrorCode.Length > 0 ? "Partial" : task.Status.ToString();
+        string name = task.OutputFilePath.Length > 0 ? Path.GetFileName(task.OutputFilePath) : task.Title;
+        _message = () => $"{UiText.Get(key)} · {name}";
+        OnPropertyChanged(nameof(StatusMessage));
+    }
+
+    private void SetOperationStatus(DownloadTask task, TaskOperationResult result)
+    {
+        if (result.Succeeded && result.MessageKey is "Resuming" or "Requeued" or "CancelRequested")
+        {
+            SetQueueNotice(task, result.MessageKey);
+        }
+        else if (result.MessageKey is { } key)
+        {
+            SetStatus(key);
+        }
+        else
+        {
+            SetStatus("Literal", result.Message);
+        }
     }
 
     public bool DependenciesReady
@@ -244,7 +410,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             {
                 OnPropertyChanged(nameof(HasDependencyIssue));
                 OnPropertyChanged(nameof(CanAddMedia));
-                AddUrlCommand.RaiseCanExecuteChanged();
+                RefreshAddCommands();
             }
         }
     }
@@ -274,49 +440,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _pendingClipboardUrl, value);
     }
 
-    public int RunningCount
-    {
-        get => _runningCount;
-        private set => SetProperty(ref _runningCount, value);
-    }
-
-    public int QueuedCount
-    {
-        get => _queuedCount;
-        private set => SetProperty(ref _queuedCount, value);
-    }
-
-    public int HistoryCount
-    {
-        get => _historyCount;
-        private set => SetProperty(ref _historyCount, value);
-    }
-
-    public long TotalDownloads
-    {
-        get => _totalDownloads;
-        private set => SetProperty(ref _totalDownloads, value);
-    }
-
-    public long SuccessfulDownloads
-    {
-        get => _successfulDownloads;
-        private set => SetProperty(ref _successfulDownloads, value);
-    }
-
-    public long TotalBytes
-    {
-        get => _totalBytes;
-        private set => SetProperty(ref _totalBytes, value);
-    }
-
-    public double AverageSpeed
-    {
-        get => _averageSpeed;
-        private set => SetProperty(ref _averageSpeed, value);
-    }
-
     public AsyncRelayCommand AddUrlCommand { get; }
+
+    public AsyncRelayCommand PreviewCommand { get; }
+
+    public RelayCommand StopPreviewCommand { get; }
 
     public RelayCommand PasteCommand { get; }
 
@@ -354,17 +482,22 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     public RelayCommand OpenSettingsCommand { get; }
 
+    public RelayCommand CookieSettingsCommand { get; }
+
     public RelayCommand OpenLogsCommand { get; }
 
     public async Task InitializeAsync()
     {
         await RefreshDependenciesAsync();
 
-        RefreshCounts();
+        SetStatus(DependenciesReady ? "Ready" : "ToolsUnavailable");
+    }
 
-        StatusMessage = DependenciesReady
-            ? "系统就绪，可以添加下载。"
-            : "关键下载组件尚未就绪；普通 HTTPS 文件仍可使用内置下载器。";
+    internal void SetDependencyStatus(bool ready, string key, params object[] values)
+    {
+        DependenciesReady = ready;
+        _summary = () => UiText.Format(key, values);
+        OnPropertyChanged(nameof(DependencySummary));
     }
 
     public async Task RefreshDependenciesAsync()
@@ -378,22 +511,17 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 .Where(status => status.Descriptor.Required)
                 .ToArray();
 
-            DependenciesReady = required.All(
+            bool available = required.All(
                 status => status.Status == DependencyStatusKind.Ready);
 
             int ready = statuses.Count(
                 status => status.Status == DependencyStatusKind.Ready);
 
-            DependencySummary = DependenciesReady
-                ? $"核心组件已验证 · {ready}/{statuses.Count} 就绪"
-                : $"需要处理依赖 · {ready}/{statuses.Count} 就绪";
+            SetDependencyStatus(available, available ? "ToolsReady" : "ToolsNeeded", ready, statuses.Count);
         }
         catch (Exception exception)
         {
-            DependenciesReady = false;
-
-            DependencySummary =
-                "依赖检查失败，可打开依赖管理重试";
+            SetDependencyStatus(false, "CheckFailed");
 
             _services.Logging.Error(
                 "MainViewModel",
@@ -406,7 +534,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     {
         AppSettings settings = _services.Settings.Current;
 
-        if (!settings.ClipboardMonitoringEnabled)
+        if (!settings.ClipboardMonitoringEnabled || IsPreviewing)
         {
             return;
         }
@@ -418,12 +546,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             PendingClipboardUrl = url;
             ClipboardNoticeVisible = true;
-            StatusMessage = "检测到 HTTPS 链接，等待您的确认。";
+            SetStatus("ClipboardFound");
         }
         else
         {
-            StatusMessage =
-                "已从剪贴板填入链接；不会自动下载。";
+            SetStatus("ClipboardFilled");
         }
     }
 
@@ -435,6 +562,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        _preview?.Cancel();
 
         if (Tasks is INotifyCollectionChanged observableTasks)
         {
@@ -448,34 +576,52 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         _services.DownloadQueue.QueueChanged -= OnQueueChanged;
-        _services.History.Changed -= OnPersistentDataChanged;
-        _services.Statistics.Changed -= OnPersistentDataChanged;
+
         _services.Settings.SettingsChanged -= OnSettingsChanged;
+        UiText.Current.PropertyChanged -= OnLanguageChanged;
+    }
+
+    internal async Task StopPreviewAsync()
+    {
+        _preview?.Cancel();
+        if (_pendingPreview != null)
+        {
+            // AddUrlAsync owns error reporting. Wait for yt-dlp to release its Cookie lease before closing.
+            await ((Task)_pendingPreview).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        }
+    }
+
+    private void RefreshAddCommands()
+    {
+        OnPropertyChanged(nameof(IsPreviewing));
+        AddUrlCommand.RaiseCanExecuteChanged();
+        PreviewCommand.RaiseCanExecuteChanged();
+        AcceptClipboardCommand.RaiseCanExecuteChanged();
     }
 
     private bool CanAddUrl()
     {
         return !string.IsNullOrWhiteSpace(UrlInput) &&
-               CanAddMedia;
+               CanAddMedia && !IsPreviewing;
     }
 
-    private async Task AddUrlAsync()
+    private async Task AddUrlAsync(bool preview)
     {
         string url = UrlInput.Trim();
 
-        if (!UrlValidator.TryValidateHttps(
+        if (!UrlValidator.TryValidateHttpsKey(
                 url,
                 out Uri? uri,
                 out string error))
         {
-            StatusMessage = error;
+            SetStatus(error);
             return;
         }
 
         if (SelectedMode != DownloadMode.DirectFile &&
             !DependenciesReady)
         {
-            StatusMessage = "请先安装并验证核心依赖。";
+            SetStatus("InstallFirst");
 
             WindowRequested?.Invoke(
                 this,
@@ -490,8 +636,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             Url = url,
             Title = uri!.Host,
-            SaveFolder = settings.DownloadPath,
+            SaveFolder = DownloadFolder,
             DownloadMode = SelectedMode,
+            Preset = Preset,
 
             EngineType = SelectedMode == DownloadMode.DirectFile
                 ? settings.UseAria2
@@ -499,10 +646,10 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                     : DownloadEngineType.DirectHttp
                 : DownloadEngineType.YtDlp,
 
-            DownloadPlaylist = settings.DownloadPlaylist,
+            DownloadPlaylist = !preview && settings.DownloadPlaylist,
             PreferredResolution = SelectedResolution,
             PreferredContainer = SelectedContainer,
-            PreferredAudioFormat = settings.PreferredAudioFormat,
+            PreferredAudioFormat = SelectedAudioFormat,
             DownloadSubtitles = settings.DownloadSubtitle,
             SubtitleLanguages = settings.SubtitleLanguages,
             DownloadThumbnail = settings.DownloadThumbnail
@@ -510,16 +657,78 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         try
         {
+            if (preview && !await ConfirmPreviewAsync(task))
+            {
+                task.Dispose();
+                return;
+            }
+
             await _services.DownloadQueue.EnqueueAsync(task);
 
-            UrlInput = string.Empty;
-            StatusMessage = "任务已加入安全下载队列。";
+            TaskList.ClearFiltersCommand.Execute(null);
+            if (UrlInput.Trim() == url)
+            {
+                UrlInput = string.Empty;
+            }
+
+            DismissClipboardNotice();
+            SetQueueNotice(task, IsQueuePaused ? "AddedPaused" : "Added");
         }
         catch
         {
             task.Dispose();
             throw;
         }
+    }
+
+    private async Task<bool> ConfirmPreviewAsync(DownloadTask task)
+    {
+        using CancellationTokenSource cancellation = new();
+        _preview = cancellation;
+        ClearPreviewError();
+        RefreshAddCommands();
+        SetStatus("Inspecting");
+        try
+        {
+            _pendingPreview = _services.DownloadQueue.PreviewMediaAsync(task, cancellation.Token);
+            MediaInfo info = await _pendingPreview;
+            cancellation.Token.ThrowIfCancellationRequested();
+            var model = new MediaSelectionViewModel(info, task, _services.DownloadQueue);
+            if (ShowMediaSelection?.Invoke(model) == true && !cancellation.IsCancellationRequested)
+            {
+                return true;
+            }
+
+            SetStatus("Dismissed");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            SetStatus("Stopped");
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException
+            or InvalidDataException or UnauthorizedAccessException or TimeoutException)
+        {
+            if (cancellation.IsCancellationRequested)
+            {
+                SetStatus("Stopped");
+            }
+            else
+            {
+                _previewError = SensitiveDataRedactor.Redact(exception.Message);
+                _previewErrorKey = exception is FileNotFoundException ? "CheckFailed" : null;
+                NotifyPreviewError();
+                _message = () => UiText.Format("PreviewFailed", PreviewError);
+                OnPropertyChanged(nameof(StatusMessage));
+            }
+        }
+        finally
+        {
+            _pendingPreview = null;
+            _preview = null;
+            RefreshAddCommands();
+        }
+
+        return false;
     }
 
     private void PasteFromClipboard()
@@ -533,17 +742,17 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
             string value = Clipboard.GetText().Trim();
 
-            if (UrlValidator.TryValidateHttps(
+            if (UrlValidator.TryValidateHttpsKey(
                     value,
                     out _,
                     out string error))
             {
                 UrlInput = value;
-                StatusMessage = "已粘贴 HTTPS 链接。";
+                SetStatus("Pasted");
             }
             else
             {
-                StatusMessage = error;
+                SetStatus(error);
             }
         }
         catch (Exception exception)
@@ -556,14 +765,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     {
         _services.DownloadQueue.PauseQueue();
 
-        StatusMessage =
-            "队列已暂停；正在运行的任务不会被伪装为暂停。";
+        SetStatus("QueuePaused");
     }
 
     private void ResumeQueue()
     {
         _services.DownloadQueue.ResumeQueue();
-        StatusMessage = "队列已继续。";
+        SetStatus("QueueResumed");
     }
 
     private async Task ClearCompletedAsync()
@@ -571,8 +779,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         int removed =
             await _services.DownloadQueue.ClearCompletedAsync();
 
-        StatusMessage =
-            $"已从列表移除 {removed} 个已完成任务；下载文件保持不变。";
+        SetStatus("Cleared", removed);
     }
 
     private async Task PauseTaskAsync(object? parameter)
@@ -585,7 +792,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         TaskOperationResult result =
             await _services.DownloadQueue.PauseAsync(task);
 
-        StatusMessage = result.Message;
+        SetOperationStatus(task, result);
     }
 
     private async Task ResumeTaskAsync(object? parameter)
@@ -598,7 +805,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         TaskOperationResult result =
             await _services.DownloadQueue.ResumeAsync(task);
 
-        StatusMessage = result.Message;
+        SetOperationStatus(task, result);
     }
 
     private async Task CancelTaskAsync(object? parameter)
@@ -611,7 +818,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         TaskOperationResult result =
             await _services.DownloadQueue.CancelAsync(task);
 
-        StatusMessage = result.Message;
+        SetOperationStatus(task, result);
     }
 
     private async Task RetryTaskAsync(object? parameter)
@@ -624,7 +831,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         TaskOperationResult result =
             await _services.DownloadQueue.RetryAsync(task);
 
-        StatusMessage = result.Message;
+        SetOperationStatus(task, result);
     }
 
     private async Task RemoveTaskAsync(object? parameter)
@@ -637,50 +844,24 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         bool removed =
             await _services.DownloadQueue.RemoveAsync(task);
 
-        StatusMessage = removed
-            ? "任务已从列表移除，文件未删除。"
-            : "只有已完成、失败或已取消任务可以移除。";
+        SetStatus(removed ? "Removed" : "NotDone");
     }
 
     private static void OpenFile(object? parameter)
     {
-        if (parameter is not DownloadTask task ||
-            string.IsNullOrWhiteSpace(task.OutputFilePath) ||
-            !File.Exists(task.OutputFilePath))
+        if (parameter is DownloadTask task)
         {
-            return;
+            OutputLauncher.Open(task.OutputFilePath, folder: false);
         }
-
-        Process.Start(
-            new ProcessStartInfo(task.OutputFilePath)
-            {
-                UseShellExecute = true
-            });
     }
 
     private static void OpenFolder(object? parameter)
     {
-        if (parameter is not DownloadTask task)
+        if (parameter is DownloadTask task)
         {
-            return;
+            OutputLauncher.Open(string.IsNullOrWhiteSpace(task.OutputFilePath)
+                ? task.SaveFolder : Path.GetDirectoryName(task.OutputFilePath), folder: true);
         }
-
-        string? directory =
-            !string.IsNullOrWhiteSpace(task.OutputFilePath)
-                ? Path.GetDirectoryName(task.OutputFilePath)
-                : task.SaveFolder;
-
-        if (string.IsNullOrWhiteSpace(directory) ||
-            !Directory.Exists(directory))
-        {
-            return;
-        }
-
-        Process.Start(
-            new ProcessStartInfo(directory)
-            {
-                UseShellExecute = true
-            });
     }
 
     private async Task AcceptClipboardAsync()
@@ -689,7 +870,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         DismissClipboardNotice();
 
-        await AddUrlAsync();
+        await AddUrlAsync(false);
     }
 
     private void DismissClipboardNotice()
@@ -754,6 +935,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             }
         }
 
+        TaskList.RefreshCounts();
         RefreshTaskCommandStates();
     }
 
@@ -761,6 +943,27 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         object? sender,
         PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(DownloadTask.Status) or nameof(DownloadTask.Title)
+            or nameof(DownloadTask.Uploader) or nameof(DownloadTask.OutputFilePath))
+        {
+            void RefreshList()
+            {
+                TaskList.TaskChanged(e.PropertyName);
+                if (e.PropertyName == nameof(DownloadTask.Status) && sender is DownloadTask task)
+                {
+                    RefreshQueueNotice(task);
+                }
+            }
+
+            if (TaskList.VisibleTasks.Dispatcher.CheckAccess())
+            {
+                RefreshList();
+            }
+            else
+            {
+                _uiContext.Post(_ => RefreshList(), null);
+            }
+        }
         if (e.PropertyName is nameof(DownloadTask.Status)
             or nameof(DownloadTask.CanPause)
             or nameof(DownloadTask.CanResume)
@@ -801,68 +1004,39 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         object? sender,
         EventArgs e)
     {
-        PostRefresh();
+        _uiContext.Post(_ => OnPropertyChanged(nameof(IsQueuePaused)), null);
         RefreshTaskCommandStates();
-    }
-
-    private void OnPersistentDataChanged(
-        object? sender,
-        EventArgs e)
-    {
-        PostRefresh();
     }
 
     private void OnSettingsChanged(
         object? sender,
         AppSettings settings)
     {
-        _selectedMode = settings.DefaultDownloadMode;
-        _selectedResolution = settings.PreferredResolution;
-        _selectedContainer = settings.PreferredVideoContainer;
-
-        PostRefresh();
-    }
-
-    private void PostRefresh()
-    {
-        _uiContext.Post(
-            _ =>
+        _uiContext.Post(_ =>
+        {
+            // A language/theme change must not discard the current download choices.
+            if (_defaults.DefaultDownloadMode != settings.DefaultDownloadMode)
             {
-                RefreshCounts();
-                RefreshTaskCommandStates();
-            },
-            null);
-    }
-
-    private void RefreshCounts()
-    {
-        RunningCount =
-            _services.DownloadQueue.RunningCount;
-
-        QueuedCount =
-            _services.DownloadQueue.QueuedCount;
-
-        HistoryCount =
-            _services.History.GetSnapshot().Count;
-
-        DownloadStatistics statistics =
-            _services.Statistics.Current;
-
-        TotalDownloads =
-            statistics.TotalDownloads;
-
-        SuccessfulDownloads =
-            statistics.SuccessfulDownloads;
-
-        TotalBytes =
-            statistics.TotalDownloadedBytes;
-
-        AverageSpeed =
-            statistics.AverageDownloadSpeedBytesPerSecond;
-
-        OnPropertyChanged(nameof(SelectedMode));
-        OnPropertyChanged(nameof(SelectedResolution));
-        OnPropertyChanged(nameof(SelectedContainer));
+                SelectedMode = settings.DefaultDownloadMode;
+            }
+            if (_defaults.PreferredResolution != settings.PreferredResolution)
+            {
+                SelectedResolution = settings.PreferredResolution;
+            }
+            if (_defaults.PreferredVideoContainer != settings.PreferredVideoContainer)
+            {
+                SelectedContainer = settings.PreferredVideoContainer;
+            }
+            if (_defaults.PreferredAudioFormat != settings.PreferredAudioFormat)
+            {
+                SelectedAudioFormat = settings.PreferredAudioFormat;
+            }
+            if (_defaults.DownloadPath != settings.DownloadPath)
+            {
+                DownloadFolder = settings.DownloadPath;
+            }
+            _defaults = settings;
+        }, null);
     }
 
     private void ReportError(Exception exception)
@@ -872,7 +1046,6 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             "UI command failed.",
             exception);
 
-        StatusMessage =
-            "操作失败：" + exception.Message;
+        SetStatus("Error", SensitiveDataRedactor.Redact(exception.Message));
     }
 }

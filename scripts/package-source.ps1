@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '3.0.3',
+    [string]$Version = '3.1.0',
     [string]$FileList
 )
 
@@ -53,7 +53,9 @@ else {
 }
 
 $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-$files = foreach ($relative in $paths) {
+[string[]]$orderedPaths = @($paths | ForEach-Object { $_.Replace('\', '/') })
+[Array]::Sort($orderedPaths, [StringComparer]::Ordinal)
+$files = foreach ($relative in $orderedPaths) {
     $segments = $relative -split '[\\/]'
     $name = $segments[-1]
     if ([IO.Path]::IsPathRooted($relative) -or $relative.Contains(':') -or
@@ -80,7 +82,16 @@ New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 $archive = [IO.Compression.ZipFile]::Open($packagePath, [IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($file in $files) {
-        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.Path, $file.Entry) | Out-Null
+        # Use fixed ZIP metadata rather than timestamps/attributes from the local checkout.
+        $entry = $archive.CreateEntry($file.Entry, [IO.Compression.CompressionLevel]::Optimal)
+        $entry.LastWriteTime = [DateTimeOffset]::new(1980, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+        $source = [IO.File]::OpenRead($file.Path)
+        try {
+            $destination = $entry.Open()
+            try { $source.CopyTo($destination) }
+            finally { $destination.Dispose() }
+        }
+        finally { $source.Dispose() }
     }
 }
 finally {

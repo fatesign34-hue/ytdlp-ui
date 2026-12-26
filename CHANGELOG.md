@@ -1,5 +1,42 @@
 # Changelog
 
+## 3.1.0 — [Release Candidate 1](https://github.com/fatesign34-hue/IDM-UltraV3Pro/releases/tag/v3.1.0-rc.1)
+
+- Resume interrupted tool downloads when supported, check ranges and complete package hashes, and distinguish connection, read, TLS and HTTP failures.
+- Retry only failed online installations after confirmation, without reinstalling verified tools or automatically sending offline imports to the network.
+- Keep one localized uninstall shortcut on upgrades, including repairs of the older Chinese/English pair. Leave unrelated shortcuts alone.
+- Keep window actions accessible on smaller work areas, including the format and settings dialogs. Show selectable full titles and paths for the selected history item.
+- Distinguish missing files, missing default players and shell failures. Separate explicit TLS handshakes, proxy errors and DNS failures from account prompts in all ten languages.
+- Make the task log's Close button work on the modeless window and show log lines from the top.
+- Normalize Release compiler paths, source archive ordering and ZIP timestamps. Omit payload file timestamps with Inno Setup 6.6.1 or later.
+
+- Offer a Simplified Chinese / English setup wizard. Preserve tools by default and block silent downgrades.
+- Use Gyan’s release archive for the identical FFmpeg 8.1.2 package. Enforce package lengths and versions, stop cancelled batches, and restore managed files if activation fails.
+- Retry stalled HTTP and fragment downloads with bounded backoff; do not silently skip missing video fragments.
+
+- Preserve unrelated files in the installation directory when upgrading.
+- Publish completed HTTPS and aria2 transfers without replacing existing files. Keep interrupted downloads out of the final filename and offer retry when a direct transfer stops receiving data for a minute.
+- Preserve the previous outcome on immediate retry. History and statistics count each retry separately; resuming a paused download stays in the same attempt.
+- Pin the Windows yt-dlp executable and minimum version to 2026.12.12 to address cases where YouTube metadata succeeded but media requests returned HTTP 403. Use the verified managed fallback for downloads when a configured yt-dlp fails validation.
+
+- Use the Windows-selected local HTTP proxy for YouTube preview and download when applicable. Leave explicit proxy settings and non-YouTube links alone.
+- Distinguish media refusals from page failures, rate limits, network errors and sign-in requirements in all ten languages. Avoid a duplicate download after a definitive single-video preflight failure.
+- Keep progressive video formats with missing codec metadata selectable. Distinguish unknown audio from explicitly silent streams.
+- Keep the selected output format visible when switching between video and audio extraction.
+- Close the HTTPS temporary file before renaming it on Windows, avoid existing partial downloads, and guard disk-space checks against overflow.
+- Update the last queued task's status on completion and stop marking yt-dlp version warnings as download errors.
+- Switch between ten built-in interface languages in Settings, or follow Windows. Media titles and subtitle preferences stay unchanged.
+- Apply six session-only presets to quick downloads and media previews.
+- Filter streams by height, frame rate, dynamic range, codec and included audio. Show readable codec names with the original technical identifiers on hover.
+- Suggest available video and audio pairs, respecting the requested height limit and explicit overrides.
+- Edit the output name before enqueueing without replacing the media title, reserving names early or changing how resumed downloads locate partial files.
+- Retry a failed preview or open tool and cookie settings from the download center.
+- Filter and search the download queue, switch to compact rows and use per-task actions.
+- Choose a light, dark or Windows system theme in advanced settings.
+- Preview one media link and choose streams, audio conversion, subtitles, cover and output folder.
+- Reuse fresh preview metadata on first enqueue. Recheck filename collisions before downloading.
+- Preserve audio extraction and video merge/remux options when selecting explicit format IDs.
+
 ## 3.0.3 — Release Candidate 1
 
 The candidate uses the tag `v3.0.3-rc.1`. Real media and second-machine

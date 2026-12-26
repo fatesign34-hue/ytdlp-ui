@@ -14,6 +14,8 @@ public partial class TaskLogWindow : Window
         DataContext = task;
     }
 
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
     private void Copy_Click(object sender, RoutedEventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(_task.Log))

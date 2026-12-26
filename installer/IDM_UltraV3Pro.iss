@@ -1,6 +1,6 @@
 #define MyAppId "{{2B03F5B3-65AE-4A39-A071-6649CF7D1358}"
 #define MyAppName "IDM Ultra V3 Pro"
-#define MyAppVersion "3.0.3"
+#define MyAppVersion "3.1.0"
 #define MyAppPublisher "IDM Ultra V3 Pro contributors"
 #define MyAppExeName "IDM_UltraV3Pro.exe"
 
@@ -8,7 +8,8 @@
 AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} {#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion} RC1
+ShowLanguageDialog=yes
 AppPublisher={#MyAppPublisher}
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
@@ -30,7 +31,7 @@ UsePreviousAppDir=yes
 UsePreviousTasks=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=..\artifacts\installer
-OutputBaseFilename=IDM_UltraV3Pro_Setup_3.0.3
+OutputBaseFilename=IDM_UltraV3Pro_Setup_3.1.0
 SetupIconFile=..\Resources\IDM_UltraV3Pro.ico
 AppMutex=Local\IDM_UltraV3Pro_2B03F5B3-65AE-4A39-A071-6649CF7D1358
 MinVersion=10.0
@@ -40,47 +41,40 @@ SignedUninstaller=yes
 #endif
 
 [Languages]
-#ifdef ChineseLanguageAvailable
-Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
-#endif
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimp"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
+
+[CustomMessages]
+english.SetupTools=Launch %1 and configure tools
+chinesesimp.SetupTools=启动 %1 并配置依赖
+english.NoDowngrade=Newer version %1 is installed. Setup will exit without downgrading.
+chinesesimp.NoDowngrade=已安装更新的版本 %1。为避免降级覆盖，安装程序将退出。
+english.RemoveTools=Also remove the cache and application-managed tools?%n%nChoose No to keep them. Settings, history and downloaded files are preserved.
+chinesesimp.RemoveTools=是否同时移除缓存和应用管理的工具？%n%n选择“否”可保留它们。设置、历史和下载文件将保留。
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+; Omit source modification times on compilers that support reproducible file metadata.
+#if VER >= EncodeVer(6, 6, 1)
+  #define FileTimeFlag "notimestamp"
+#else
+  #define FileTimeFlag ""
+#endif
 
 [Files]
-Source: "..\artifacts\publish\win-x64\*"; DestDir: "{app}"; Excludes: "Logs\*,logs\*,Log\*,log\*,Cache\*,cache\*,Temp\*,temp\*,Cookies\*,cookies\*,UserData\*,userdata\*,user-data\*,TestResults\*,test-results\*,codex-backup-*\*,*.log,\settings.json,\download-history.json,\download_history.json,\history.json,\statistics.json,\*.db,\*.sqlite,\*.sqlite3,\*.partial,\*.part,\*.trx,\*.broken-backup,\*.corrupted.*,\*.bak,\*.7z,\cookies.txt,\_cookies.txt,\youtube-cookies*.txt,*\cookies.txt,*\_cookies.txt,*\youtube-cookies*.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\artifacts\publish\win-x64\*"; DestDir: "{app}"; Excludes: "Logs\*,logs\*,Log\*,log\*,Cache\*,cache\*,Temp\*,temp\*,Cookies\*,cookies\*,UserData\*,userdata\*,user-data\*,TestResults\*,test-results\*,codex-backup-*\*,*.log,\settings.json,\download-history.json,\download_history.json,\history.json,\statistics.json,\*.db,\*.sqlite,\*.sqlite3,\*.partial,\*.part,\*.trx,\*.broken-backup,\*.corrupted.*,\*.bak,\*.7z,\cookies.txt,\_cookies.txt,\youtube-cookies*.txt,*\cookies.txt,*\_cookies.txt,*\youtube-cookies*.txt"; Flags: ignoreversion recursesubdirs createallsubdirs {#FileTimeFlag}
 
-[InstallDelete]
-Type: filesandordirs; Name: "{app}\Logs"
-Type: filesandordirs; Name: "{app}\logs"
-Type: filesandordirs; Name: "{app}\Log"
-Type: filesandordirs; Name: "{app}\log"
-Type: filesandordirs; Name: "{app}\Cache"
-Type: filesandordirs; Name: "{app}\cache"
-Type: filesandordirs; Name: "{app}\Temp"
-Type: filesandordirs; Name: "{app}\temp"
-Type: filesandordirs; Name: "{app}\UserData"
-Type: filesandordirs; Name: "{app}\userdata"
-Type: filesandordirs; Name: "{app}\user-data"
-Type: files; Name: "{app}\*.log"
-Type: files; Name: "{app}\settings.json"
-Type: files; Name: "{app}\download-history.json"
-Type: files; Name: "{app}\download_history.json"
-Type: files; Name: "{app}\history.json"
-Type: files; Name: "{app}\statistics.json"
-Type: files; Name: "{app}\*.db"
-Type: files; Name: "{app}\*.sqlite"
-Type: files; Name: "{app}\*.sqlite3"
-Type: files; Name: "{app}\*.partial"
+; Exclude private files from the payload above. Never erase unknown files in
+; a user-selected install directory during an upgrade.
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"; Check: CanCreateUninstallLink
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--bootstrap-dependencies"; Description: "启动 {#MyAppName} 并配置依赖"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--bootstrap-dependencies"; Description: "{cm:SetupTools,{#MyAppName}}"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
 const
@@ -88,6 +82,71 @@ const
 
 var
   RemoveManagedData: Boolean;
+  PreviousUninstaller: String;
+
+function IsReparsePoint(const Path: String): Boolean;
+var
+  Entry: TFindRec;
+begin
+  Result := False;
+  if FindFirst(Path, Entry) then
+  begin
+    Result := (Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0;
+    FindClose(Entry);
+  end;
+end;
+
+function IsOurUninstallLink(const Path: String): Boolean;
+var
+  Shell, Link: Variant;
+begin
+  Result := False;
+  if IsReparsePoint(ExtractFileDir(Path)) or IsReparsePoint(Path) or not FileExists(Path) then
+    Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    Result := SameText(Link.TargetPath, ExpandConstant('{uninstallexe}')) and
+              (Link.Arguments = '');
+  except
+    Log('Cannot verify uninstall shortcut; leaving it untouched.');
+  end;
+end;
+
+function CanCreateUninstallLink: Boolean;
+var
+  Selected: String;
+begin
+  Selected := ExpandConstant('{group}\{cm:UninstallProgram,{#MyAppName}}.lnk');
+  Result := not IsReparsePoint(ExtractFileDir(Selected)) and not IsReparsePoint(Selected) and
+            (not FileOrDirExists(Selected) or IsOurUninstallLink(Selected));
+  if not Result then
+    Log('Uninstall shortcut name in use; preserving the existing entry.');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Selected, Obsolete: String;
+begin
+  if CurStep = ssInstall then
+    RegQueryStringValue(HKCU, UninstallRegistryKey, 'UninstallString', PreviousUninstaller);
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  { 3.0.3 used a Chinese name even for English installs. Only retire a
+    duplicate for this same installation after its replacement exists. }
+  if not SameText(RemoveQuotes(PreviousUninstaller), ExpandConstant('{uninstallexe}')) then
+    Exit;
+  Selected := ExpandConstant('{group}\{cm:UninstallProgram,{#MyAppName}}.lnk');
+  if ActiveLanguage = 'english' then
+    Obsolete := ExpandConstant('{group}\卸载 {#MyAppName}.lnk')
+  else
+    Obsolete := ExpandConstant('{group}\Uninstall {#MyAppName}.lnk');
+  if not SameText(Selected, Obsolete) and IsOurUninstallLink(Selected) and
+     IsOurUninstallLink(Obsolete) then
+    if not DeleteFile(Obsolete) then
+      Log('Could not retire duplicate uninstall shortcut.');
+end;
 
 function NextVersionPart(var Version: String): Integer;
 var
@@ -142,10 +201,8 @@ begin
   if RegQueryStringValue(HKCU, UninstallRegistryKey, 'DisplayVersion', InstalledVersion) and
      (CompareVersions(InstalledVersion, '{#MyAppVersion}') > 0) then
   begin
-    MsgBox(
-      '检测到更新版本 ' + InstalledVersion + '。为避免降级覆盖，本安装程序将退出。',
-      mbError,
-      MB_OK);
+    SuppressibleMsgBox(FmtMessage(CustomMessage('NoDowngrade'), [InstalledVersion]),
+      mbError, MB_OK, IDOK);
     Result := False;
   end;
 end;
@@ -156,11 +213,8 @@ begin
   RemoveManagedData := False;
   if not UninstallSilent then
   begin
-    RemoveManagedData := MsgBox(
-      '是否同时删除应用缓存和由应用管理的第三方工具？' + #13#10 + #13#10 +
-      '“否”会保留缓存、工具、设置和历史记录。无论选择哪一项，都不会删除下载的文件。',
-      mbConfirmation,
-      MB_YESNO) = IDYES;
+    RemoveManagedData := MsgBox(CustomMessage('RemoveTools'),
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
   end;
 end;
 

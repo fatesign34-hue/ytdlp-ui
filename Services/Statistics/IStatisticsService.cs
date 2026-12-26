@@ -11,6 +11,11 @@ public interface IStatisticsService
 
     Task InitializeAsync(CancellationToken cancellationToken = default);
 
+    Task<bool> RecordAttemptAsync(
+        DownloadAttempt task,
+        DownloadEngineResult? result,
+        CancellationToken cancellationToken = default);
+
     Task<bool> RecordAsync(
         DownloadTask task,
         DownloadEngineResult? result,

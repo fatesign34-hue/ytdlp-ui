@@ -11,6 +11,7 @@ public sealed class DirectHttpDownloadEngine : IDownloadEngine, IDisposable
 {
     private const int MaximumRedirects = 10;
     private readonly HttpClient _client;
+    internal TimeSpan InactivityTimeout { get; init; } = TimeSpan.FromMinutes(1);
 
     public DirectHttpDownloadEngine(HttpMessageHandler? handler = null)
     {
@@ -62,9 +63,18 @@ public sealed class DirectHttpDownloadEngine : IDownloadEngine, IDisposable
         HttpResponseMessage? response = null;
         string? partialPath = null;
         Stopwatch stopwatch = Stopwatch.StartNew();
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
-            response = await SendWithSafeRedirectsAsync(uri!, cancellationToken).ConfigureAwait(false);
+            idle.CancelAfter(InactivityTimeout);
+            response = await SendWithSafeRedirectsAsync(uri!, idle.Token).ConfigureAwait(false);
+            idle.CancelAfter(Timeout.InfiniteTimeSpan);
+            // This engine never requests byte ranges. A partial response is not the whole file.
+            if (response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null)
+            {
+                return DownloadEngineResult.Failed("unexpected_range", "服务器仅返回部分内容，未保存不完整文件。请重试。");
+            }
+
             if (!response.IsSuccessStatusCode)
             {
                 return DownloadEngineResult.Failed(
@@ -76,48 +86,57 @@ public sealed class DirectHttpDownloadEngine : IDownloadEngine, IDisposable
             EnsureDiskSpace(folder, totalBytes);
 
             string fileName = SelectFileName(response.Content.Headers.ContentDisposition, response.RequestMessage?.RequestUri ?? uri!);
-            string outputPath = FileNameSanitizer.GetNonConflictingPath(folder, fileName);
-            partialPath = outputPath + ".part";
-
-            await using Stream input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            await using FileStream output = new(
-                partialPath,
+            string candidate = DirectFileOutput.NewPartialPath(folder);
+            long downloaded = 0;
+            idle.CancelAfter(InactivityTimeout);
+            await using Stream input = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+            idle.CancelAfter(Timeout.InfiniteTimeSpan);
+            await using (FileStream output = new(
+                candidate,
                 FileMode.CreateNew,
                 FileAccess.Write,
                 FileShare.None,
                 128 * 1024,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-
-            byte[] buffer = new byte[128 * 1024];
-            long downloaded = 0;
-            long lastReported = 0;
-            while (true)
+                FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                int read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-                if (read == 0)
+                // Only a successful CreateNew gives this task ownership of the partial file.
+                partialPath = candidate;
+                byte[] buffer = new byte[128 * 1024];
+                long lastReported = 0;
+                while (true)
                 {
-                    break;
+                    // No deadline for the whole file. Count only time spent waiting for the network.
+                    idle.CancelAfter(InactivityTimeout);
+                    int read = await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+                    idle.CancelAfter(Timeout.InfiniteTimeSpan);
+                    idle.Token.ThrowIfCancellationRequested();
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    downloaded += read;
+                    if (downloaded - lastReported >= 256 * 1024 || downloaded == totalBytes)
+                    {
+                        lastReported = downloaded;
+                        double speed = stopwatch.Elapsed.TotalSeconds > 0 ? downloaded / stopwatch.Elapsed.TotalSeconds : 0;
+                        TimeSpan? eta = speed > 0 && totalBytes > downloaded
+                            ? TimeSpan.FromSeconds((totalBytes.Value - downloaded) / speed)
+                            : null;
+                        progress?.Report(new DownloadProgress(
+                            totalBytes is > 0 ? downloaded * 100d / totalBytes.Value : null,
+                            downloaded,
+                            totalBytes,
+                            speed,
+                            eta));
+                    }
                 }
 
-                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                downloaded += read;
-                if (downloaded - lastReported >= 256 * 1024 || downloaded == totalBytes)
-                {
-                    lastReported = downloaded;
-                    double speed = stopwatch.Elapsed.TotalSeconds > 0 ? downloaded / stopwatch.Elapsed.TotalSeconds : 0;
-                    TimeSpan? eta = speed > 0 && totalBytes > downloaded
-                        ? TimeSpan.FromSeconds((totalBytes.Value - downloaded) / speed)
-                        : null;
-                    progress?.Report(new DownloadProgress(
-                        totalBytes is > 0 ? downloaded * 100d / totalBytes.Value : null,
-                        downloaded,
-                        totalBytes,
-                        speed,
-                        eta));
-                }
+                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (totalBytes.HasValue && downloaded != totalBytes.Value)
             {
                 return DownloadEngineResult.Failed(
@@ -125,7 +144,7 @@ public sealed class DirectHttpDownloadEngine : IDownloadEngine, IDisposable
                     $"下载长度不匹配：预期 {totalBytes.Value} 字节，实际 {downloaded} 字节。");
             }
 
-            File.Move(partialPath, outputPath);
+            string outputPath = DirectFileOutput.Publish(partialPath, fileName);
             partialPath = null;
             double averageSpeed = stopwatch.Elapsed.TotalSeconds > 0 ? downloaded / stopwatch.Elapsed.TotalSeconds : 0;
             return new DownloadEngineResult(
@@ -140,6 +159,10 @@ public sealed class DirectHttpDownloadEngine : IDownloadEngine, IDisposable
         {
             return DownloadEngineResult.Cancelled();
         }
+        catch (OperationCanceledException) when (idle.IsCancellationRequested)
+        {
+            return DownloadEngineResult.Failed("direct_timeout", "服务器长时间没有返回数据，请检查网络后重试。");
+        }
         catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException)
         {
             return DownloadEngineResult.Failed("direct_download_failed", exception.Message);
@@ -149,7 +172,7 @@ public sealed class DirectHttpDownloadEngine : IDownloadEngine, IDisposable
             response?.Dispose();
             if (partialPath is not null)
             {
-                TryDeletePartial(partialPath);
+                TryDeletePartial(task, partialPath);
             }
         }
     }
@@ -223,23 +246,21 @@ public sealed class DirectHttpDownloadEngine : IDownloadEngine, IDisposable
 
         DriveInfo drive = new(root);
         long reserve = Math.Max(64L * 1024 * 1024, contentLength.Value / 20);
-        if (drive.AvailableFreeSpace < contentLength.Value + reserve)
+        if (drive.AvailableFreeSpace - reserve < contentLength.Value)
         {
             throw new IOException("磁盘空间不足，无法安全完成下载。");
         }
     }
 
-    private static void TryDeletePartial(string path)
+    private static void TryDeletePartial(DownloadTask task, string path)
     {
         try
         {
             File.Delete(path);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            task.AppendInfo($"无法清理直链临时文件：{ex.GetType().Name}。");
         }
     }
 }

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using IDM_UltraV3Pro.Logging;
 using IDM_UltraV3Pro.Models;
@@ -69,9 +68,48 @@ public sealed class Aria2DownloadEngine : IDownloadEngine
         }
 
         string rawName = Uri.UnescapeDataString(Path.GetFileName(uri!.AbsolutePath));
-        string outputPath = FileNameSanitizer.GetNonConflictingPath(
-            folder,
-            FileNameSanitizer.Sanitize(rawName, "download.bin"));
+        string fileName = FileNameSanitizer.Sanitize(rawName, "download.bin");
+        string partial = DirectFileOutput.NewPartialPath(folder);
+        try
+        {
+            var result = await DownloadPartialAsync(task, resolved.ExecutablePath!, folder, partial, progress, cancellationToken)
+                .ConfigureAwait(false);
+            if (result.WasCancelled || cancellationToken.IsCancellationRequested)
+            {
+                return DownloadEngineResult.Cancelled();
+            }
+
+            if (result.IsSuccess && File.Exists(partial) && !File.Exists(partial + ".aria2"))
+            {
+                long bytes = new FileInfo(partial).Length;
+                string outputPath = DirectFileOutput.Publish(partial, fileName);
+                return new DownloadEngineResult(
+                    DownloadEngineOutcome.Success,
+                    new[] { outputPath },
+                    bytes,
+                    bytes,
+                    result.Duration.TotalSeconds > 0 ? bytes / result.Duration.TotalSeconds : 0,
+                    SuccessfulItems: 1);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return DownloadEngineResult.Failed("aria2_output", exception.Message);
+        }
+        finally
+        {
+            CleanPartial(task, partial);
+            CleanPartial(task, partial + ".aria2");
+        }
+
+        task.AppendInfo("aria2 未能完成下载，正在降级为内置 HTTPS 下载器。");
+        return await _fallback.DownloadAsync(task, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ProcessResult> DownloadPartialAsync(
+        DownloadTask task, string executable, string folder, string partial, IProgress<DownloadProgress>? progress,
+        CancellationToken cancellationToken)
+    {
         int connections = Math.Clamp(_settings.Current.Aria2Connections, 1, 16);
         List<string> arguments = new()
         {
@@ -89,16 +127,15 @@ public sealed class Aria2DownloadEngine : IDownloadEngine
             "--split", connections.ToString(CultureInfo.InvariantCulture),
             "--min-split-size", "1M",
             "--dir", folder,
-            "--out", Path.GetFileName(outputPath),
+            "--out", Path.GetFileName(partial),
             "--",
             task.Url
         };
 
-        Stopwatch stopwatch = Stopwatch.StartNew();
-        ProcessResult result = await _processRunner.RunAsync(
+        return await _processRunner.RunAsync(
             new ProcessRequest
             {
-                FileName = resolved.ExecutablePath!,
+                FileName = executable,
                 Arguments = arguments,
                 WorkingDirectory = folder,
                 Timeout = TimeSpan.FromHours(24),
@@ -116,40 +153,17 @@ public sealed class Aria2DownloadEngine : IDownloadEngine
                 }
             },
             cancellationToken).ConfigureAwait(false);
-
-        if (result.WasCancelled || cancellationToken.IsCancellationRequested)
-        {
-            return DownloadEngineResult.Cancelled();
-        }
-
-        if (result.IsSuccess && File.Exists(outputPath))
-        {
-            long bytes = new FileInfo(outputPath).Length;
-            return new DownloadEngineResult(
-                DownloadEngineOutcome.Success,
-                new[] { outputPath },
-                bytes,
-                bytes,
-                stopwatch.Elapsed.TotalSeconds > 0 ? bytes / stopwatch.Elapsed.TotalSeconds : 0,
-                SuccessfulItems: 1);
-        }
-
-        task.AppendInfo("aria2 未能完成下载，正在降级为内置 HTTPS 下载器。");
-        TryDeleteAriaControlFile(outputPath + ".aria2");
-        return await _fallback.DownloadAsync(task, progress, cancellationToken).ConfigureAwait(false);
     }
 
-    private static void TryDeleteAriaControlFile(string path)
+    private static void CleanPartial(DownloadTask task, string path)
     {
         try
         {
             File.Delete(path);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            task.AppendInfo($"无法清理 aria2 临时文件：{ex.GetType().Name}。");
         }
     }
 }

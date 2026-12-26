@@ -17,6 +17,10 @@ public interface IDownloadQueueService : IAsyncDisposable
 
     int QueuedCount { get; }
 
+    Task<MediaInfo> PreviewMediaAsync(DownloadTask task, CancellationToken cancellationToken);
+
+    Task<string> PreviewOutputStemAsync(string folder, string title, CancellationToken cancellationToken);
+
     Task EnqueueAsync(DownloadTask task, CancellationToken cancellationToken = default);
 
     Task<TaskOperationResult> CancelAsync(DownloadTask task);

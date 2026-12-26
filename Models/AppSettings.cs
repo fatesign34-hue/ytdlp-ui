@@ -51,6 +51,10 @@ public sealed class AppSettings
 
     public bool DebugMode { get; set; }
 
+    public string Appearance { get; set; } = "dark";
+
+    public string UiLanguage { get; set; } = "system";
+
     public string YtDlpPath { get; set; } = string.Empty;
 
     public string FFmpegPath { get; set; } = string.Empty;

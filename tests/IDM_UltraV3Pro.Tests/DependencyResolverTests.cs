@@ -117,6 +117,35 @@ public sealed class DependencyResolverTests
         Assert.AreEqual(DependencyResolutionSource.ManagedTools, status.ResolutionSource);
         Assert.AreEqual(Path.Combine(managedDirectory, "yt-dlp.exe"), status.ExecutablePath);
         Assert.AreEqual("1.2.3", status.CurrentVersion?.ToString());
+
+        DependencyResolutionResult active = await resolver.ResolveAsync("yt-dlp");
+        Assert.AreEqual(status.ExecutablePath, active.ExecutablePath);
+        Assert.AreEqual(status.ResolutionSource, active.Source);
+        Assert.AreEqual(invalidConfigured, settings.Current.YtDlpPath);
+
+        AppSettings changed = settings.Current;
+        changed.YtDlpPath = Path.Combine(fakeToolDirectory, "IDM_UltraV3Pro.FakeTool.exe");
+        await settings.SaveAsync(changed);
+        DependencyStatus restored = await installer.GetStatusAsync("yt-dlp");
+        Assert.AreEqual(DependencyResolutionSource.UserConfigured, restored.ResolutionSource);
+        Assert.AreEqual(changed.YtDlpPath, (await resolver.ResolveAsync("yt-dlp")).ExecutablePath);
+    }
+
+    [TestMethod]
+    public async Task TruncatedHelperIsRejectedBeforeLaunchAndCanBeRevalidatedAfterRepair()
+    {
+        using TestDirectory directory = new();
+        var tool = Path.Combine(AppContext.BaseDirectory, "FakeTool");
+        var path = Path.Combine(tool, "IDM_UltraV3Pro.FakeTool.exe");
+        var broken = directory.Combine("bad.exe");
+        await File.WriteAllBytesAsync(broken, [0x4d, 0x5a]);
+        var validator = new DependencyVersionService(new ProcessRunner(), new AuthenticodeVerificationService());
+        var descriptor = CreateDescriptor();
+        var invalid = await validator.ValidateAsync(descriptor, broken);
+        Assert.IsFalse(invalid.IsValid);
+        Assert.AreEqual("ARCHITECTURE_READ_FAILED", invalid.ErrorCode);
+        var valid = await validator.ValidateAsync(descriptor, path);
+        Assert.IsTrue(valid.IsValid, valid.ErrorMessage);
     }
 
     private static DependencyDescriptor CreateDescriptor(string executable = "yt-dlp.exe") => new()

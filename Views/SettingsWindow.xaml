@@ -1,13 +1,15 @@
 <Window x:Class="IDM_UltraV3Pro.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:i="clr-namespace:IDM_UltraV3Pro.Infrastructure"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="设置"
-        Background="{StaticResource CanvasBrush}"
-        Foreground="{StaticResource TextBrush}"
+        Title="{i:Loc Settings}"
+        Background="{DynamicResource CanvasBrush}"
+        Foreground="{DynamicResource TextBrush}"
         Width="940"
         Height="800"
         MinWidth="780"
-        MinHeight="620"
+        MinHeight="450"
+        i:WindowWorkArea.Enabled="True"
         WindowStartupLocation="CenterOwner">
 
     <Window.Resources>
@@ -19,13 +21,13 @@
                     Value="True"/>
 
             <Setter Property="Foreground"
-                    Value="#DCE9F7"/>
+                    Value="{DynamicResource TextBrush}"/>
 
             <Setter Property="Background"
-                    Value="#142337"/>
+                    Value="{DynamicResource PanelRaisedBrush}"/>
 
             <Setter Property="BorderBrush"
-                    Value="#314A66"/>
+                    Value="{DynamicResource LineBrush}"/>
 
             <Setter Property="BorderThickness"
                     Value="1"/>
@@ -79,7 +81,7 @@
                                     Height="4"
                                     Margin="2,0,2,1"
                                     VerticalAlignment="Bottom"
-                                    Background="#2DD4BF"
+                                    Background="{DynamicResource AccentBrush}"
                                     Visibility="Collapsed"/>
 
                         </Grid>
@@ -90,13 +92,13 @@
                                      Value="True">
 
                                 <Setter Property="Background"
-                                        Value="#1E3852"/>
+                                        Value="{DynamicResource HoverBrush}"/>
 
                                 <Setter Property="Foreground"
-                                        Value="#FFFFFF"/>
+                                        Value="{DynamicResource TextBrush}"/>
 
                                 <Setter Property="BorderBrush"
-                                        Value="#5B7895"/>
+                                        Value="{DynamicResource AccentBrush}"/>
 
                             </Trigger>
 
@@ -104,13 +106,13 @@
                                      Value="True">
 
                                 <Setter Property="Background"
-                                        Value="#0E5962"/>
+                                        Value="{DynamicResource SelectionBrush}"/>
 
                                 <Setter Property="Foreground"
-                                        Value="#FFFFFF"/>
+                                        Value="{DynamicResource TextBrush}"/>
 
                                 <Setter Property="BorderBrush"
-                                        Value="#2DD4BF"/>
+                                        Value="{DynamicResource AccentBrush}"/>
 
                                 <Setter TargetName="SelectionIndicator"
                                         Property="Visibility"
@@ -125,7 +127,7 @@
                                      Value="True">
 
                                 <Setter Property="BorderBrush"
-                                        Value="#7DF5EF"/>
+                                        Value="{DynamicResource AccentBrush}"/>
 
                             </Trigger>
 
@@ -133,7 +135,7 @@
                                      Value="False">
 
                                 <Setter Property="Foreground"
-                                        Value="#718296"/>
+                                        Value="{DynamicResource MutedTextBrush}"/>
 
                                 <Setter Property="Opacity"
                                         Value="0.55"/>
@@ -210,28 +212,37 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0">
+        <DockPanel Grid.Row="0" Margin="0,0,0,14">
+            <StackPanel DockPanel.Dock="Right" Margin="16,0,0,0">
+                <TextBlock Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,5">
+                    <Run Text="{i:Loc Language}"/> · Language
+                </TextBlock>
+                <ComboBox x:Name="LanguageBox" Width="210" SelectedValuePath="Code"
+                          AutomationProperties.Name="{i:Loc Language}"/>
+            </StackPanel>
+            <StackPanel>
 
             <TextBlock FontSize="25"
                        FontWeight="SemiBold"
-                       Text="应用设置"/>
+                       Text="{i:Loc Preferences}"/>
 
-            <TextBlock Margin="0,5,0,15"
-                       Foreground="{StaticResource MutedTextBrush}"
-                       Text="保存后立即更新队列并发、剪贴板监听和依赖路径解析。"/>
+            <TextBlock Margin="0,5,0,0" TextWrapping="Wrap"
+                       Foreground="{DynamicResource MutedTextBrush}"
+                       Text="{i:Loc SettingsHint}"/>
 
-        </StackPanel>
+            </StackPanel>
+        </DockPanel>
 
         <TabControl Grid.Row="1"
-                    Background="{StaticResource PanelBrush}"
-                    Foreground="{StaticResource TextBrush}"
-                    BorderBrush="{StaticResource LineBrush}"
+                    Background="{DynamicResource PanelBrush}"
+                    Foreground="{DynamicResource TextBrush}"
+                    BorderBrush="{DynamicResource LineBrush}"
                     BorderThickness="1"
                     TabStripPlacement="Top"
                     HorizontalContentAlignment="Stretch"
                     VerticalContentAlignment="Stretch">
 
-            <TabItem Header="下载"
+            <TabItem Header="{i:Loc DownloadTab}"
                      Style="{StaticResource SettingsTabItemStyle}">
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -239,7 +250,7 @@
                     <Grid Margin="18">
 
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="190"/>
+                            <ColumnDefinition Width="218"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="100"/>
                         </Grid.ColumnDefinitions>
@@ -263,7 +274,7 @@
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="默认下载目录"/>
+                                   Text="{i:Loc DefaultFolder}"/>
 
                         <TextBox x:Name="DownloadPathBox"
                                  Grid.Row="0"
@@ -274,16 +285,16 @@
                                 Grid.Column="2"
                                 Margin="0,4"
                                 Style="{StaticResource ActionButton}"
-                                Content="浏览…"
+                                Content="{i:Loc Browse}"
                                 Click="BrowseDownloadPath_Click"/>
 
                         <TextBlock Grid.Row="1"
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="默认下载模式"/>
+                                   Text="{i:Loc DefaultMode}"/>
 
-                        <ComboBox x:Name="DefaultModeBox"
+                        <ComboBox x:Name="DefaultModeBox" ItemTemplate="{StaticResource LocalOption}"
                                   Grid.Row="1"
                                   Grid.Column="1"
                                   Margin="0,4,8,4"/>
@@ -292,7 +303,7 @@
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="首选分辨率"/>
+                                   Text="{i:Loc DefaultResolution}"/>
 
                         <ComboBox x:Name="ResolutionBox"
                                   Grid.Row="2"
@@ -303,7 +314,7 @@
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="视频容器"/>
+                                   Text="{i:Loc VideoContainer}"/>
 
                         <ComboBox x:Name="VideoContainerBox"
                                   Grid.Row="3"
@@ -314,7 +325,7 @@
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="音频格式"/>
+                                   Text="{i:Loc AudioFormat}"/>
 
                         <ComboBox x:Name="AudioFormatBox"
                                   Grid.Row="4"
@@ -325,7 +336,7 @@
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="最大并发下载（1–16）"/>
+                                   Text="{i:Loc Concurrency}"/>
 
                         <Grid Grid.Row="5"
                               Grid.Column="1"
@@ -339,7 +350,7 @@
                             <TextBox x:Name="ConcurrencyBox"
                                      Grid.Column="0"
                                      Style="{StaticResource NumericTextBoxStyle}"
-                                     ToolTip="允许 1 到 16。可直接输入，也可使用上下方向键、鼠标滚轮或右侧按钮调整。"
+                                     ToolTip="{i:Loc ParallelHelp}"
                                      PreviewTextInput="NumericTextBox_PreviewTextInput"
                                      PreviewKeyDown="NumericTextBox_PreviewKeyDown"
                                      PreviewMouseWheel="NumericTextBox_PreviewMouseWheel"
@@ -366,7 +377,7 @@
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="视频分片并发（1–32）"/>
+                                   Text="{i:Loc Fragments}"/>
 
                         <Grid Grid.Row="6"
                               Grid.Column="1"
@@ -380,7 +391,7 @@
                             <TextBox x:Name="FragmentThreadBox"
                                      Grid.Column="0"
                                      Style="{StaticResource NumericTextBoxStyle}"
-                                     ToolTip="允许 1 到 32。可直接输入，也可使用上下方向键、鼠标滚轮或右侧按钮调整。"
+                                     ToolTip="{i:Loc FragmentHelp}"
                                      PreviewTextInput="NumericTextBox_PreviewTextInput"
                                      PreviewKeyDown="NumericTextBox_PreviewKeyDown"
                                      PreviewMouseWheel="NumericTextBox_PreviewMouseWheel"
@@ -407,7 +418,7 @@
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="aria2 连接数（1–16）"/>
+                                   Text="{i:Loc AriaLinks}"/>
 
                         <Grid Grid.Row="7"
                               Grid.Column="1"
@@ -421,7 +432,7 @@
                             <TextBox x:Name="Aria2ConnectionBox"
                                      Grid.Column="0"
                                      Style="{StaticResource NumericTextBoxStyle}"
-                                     ToolTip="允许 1 到 16。可直接输入，也可使用上下方向键、鼠标滚轮或右侧按钮调整。"
+                                     ToolTip="{i:Loc ParallelHelp}"
                                      PreviewTextInput="NumericTextBox_PreviewTextInput"
                                      PreviewKeyDown="NumericTextBox_PreviewKeyDown"
                                      PreviewMouseWheel="NumericTextBox_PreviewMouseWheel"
@@ -448,7 +459,7 @@
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="字幕语言"/>
+                                   Text="{i:Loc SubtitleLanguages}"/>
 
                         <TextBox x:Name="SubtitleLanguagesBox"
                                  Grid.Row="8"
@@ -461,36 +472,36 @@
 
                             <CheckBox x:Name="ForceMp4Box"
                                       Margin="0,4,24,4"
-                                      Content="优先封装为 MP4"/>
+                                      Content="{i:Loc PreferMp4}"/>
 
                             <CheckBox x:Name="SubtitleBox"
                                       Margin="0,4,24,4"
-                                      Content="下载字幕"/>
+                                      Content="{i:Loc DownloadSubs}"/>
 
                             <CheckBox x:Name="ThumbnailBox"
                                       Margin="0,4,24,4"
-                                      Content="下载缩略图"/>
+                                      Content="{i:Loc DownloadCover}"/>
 
                             <CheckBox x:Name="PlaylistBox"
                                       Margin="0,4,24,4"
-                                      Content="允许播放列表"/>
+                                      Content="{i:Loc Playlists}"/>
 
                             <CheckBox x:Name="ArchiveBox"
                                       Margin="0,4,24,4"
-                                      Content="启用下载归档"/>
+                                      Content="{i:Loc Archive}"/>
 
                             <CheckBox x:Name="UseAria2Box"
                                       Margin="0,4,24,4"
-                                      Content="普通文件优先 aria2"/>
+                                      Content="{i:Loc UseAria}"/>
 
                         </WrapPanel>
 
                         <TextBlock Grid.Row="10"
                                    Grid.ColumnSpan="3"
                                    Margin="0,12,0,0"
-                                   Foreground="{StaticResource MutedTextBrush}"
+                                   Foreground="{DynamicResource MutedTextBrush}"
                                    TextWrapping="Wrap"
-                                   Text="下载归档保存在应用数据目录，不会在下载文件夹中创建 .archive.txt。aria2 不会作为 yt-dlp 的 HLS/DASH 外部下载器。"/>
+                                   Text="{i:Loc ArchiveHint}"/>
 
                     </Grid>
 
@@ -498,7 +509,7 @@
 
             </TabItem>
 
-            <TabItem Header="隐私与剪贴板"
+            <TabItem x:Name="PrivacyTab" Header="{i:Loc Privacy}"
                      Style="{StaticResource SettingsTabItemStyle}">
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -506,7 +517,7 @@
                     <Grid Margin="18">
 
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="200"/>
+                            <ColumnDefinition Width="218"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="100"/>
                         </Grid.ColumnDefinitions>
@@ -524,15 +535,15 @@
                         <CheckBox x:Name="ClipboardEnabledBox"
                                   Grid.Row="0"
                                   Grid.ColumnSpan="3"
-                                  Content="启用事件驱动的剪贴板链接监听"/>
+                                  Content="{i:Loc Monitor}"/>
 
                         <TextBlock Grid.Row="1"
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="检测后的行为"/>
+                                   Text="{i:Loc OnDetect}"/>
 
-                        <ComboBox x:Name="ClipboardBehaviorBox"
+                        <ComboBox x:Name="ClipboardBehaviorBox" ItemTemplate="{StaticResource LocalOption}"
                                   Grid.Row="1"
                                   Grid.Column="1"
                                   Margin="0,4,8,4"/>
@@ -541,7 +552,7 @@
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="去重时间（30–3600 秒）"/>
+                                   Text="{i:Loc Dedup}"/>
 
                         <TextBox x:Name="ClipboardDedupBox"
                                  Grid.Row="2"
@@ -552,13 +563,13 @@
                                   Grid.Row="3"
                                   Grid.ColumnSpan="3"
                                   Margin="0,18,0,5"
-                                  Content="明确允许 yt-dlp 读取 Cookie"/>
+                                  Content="{i:Loc AllowCookies}"/>
 
                         <TextBlock Grid.Row="4"
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="Cookie 文件（优先）"/>
+                                   Text="{i:Loc CookieFile}"/>
 
                         <TextBox x:Name="CookieBox"
                                  Grid.Row="4"
@@ -569,14 +580,14 @@
                                 Grid.Column="2"
                                 Margin="0,4"
                                 Style="{StaticResource ActionButton}"
-                                Content="浏览…"
+                                Content="{i:Loc Browse}"
                                 Click="BrowseCookie_Click"/>
 
                         <TextBlock Grid.Row="5"
                                    Grid.Column="0"
                                    Margin="0,8"
                                    VerticalAlignment="Center"
-                                   Text="浏览器 Cookie 来源"/>
+                                   Text="{i:Loc Browser}"/>
 
                         <ComboBox x:Name="BrowserComboBox"
                                   Grid.Row="5"
@@ -587,13 +598,13 @@
                                 Grid.ColumnSpan="3"
                                 Margin="0,15,0,0"
                                 Padding="12"
-                                Background="#2B2314"
-                                BorderBrush="{StaticResource WarningBrush}"
+                                Background="{DynamicResource PanelRaisedBrush}"
+                                BorderBrush="{DynamicResource WarningBrush}"
                                 BorderThickness="1,0,0,0">
 
-                            <TextBlock Foreground="{StaticResource MutedTextBrush}"
+                            <TextBlock Foreground="{DynamicResource MutedTextBrush}"
                                        TextWrapping="Wrap"
-                                       Text="Cookie 默认关闭。应用不会复制、显示或记录 Cookie 内容，也不会绕过浏览器或 Windows 的安全机制。浏览器数据库被锁定、权限不足或解密失败时，将显示可操作错误。"/>
+                                       Text="{i:Loc CookieHelp}"/>
 
                         </Border>
 
@@ -603,7 +614,7 @@
 
             </TabItem>
 
-            <TabItem Header="工具路径"
+            <TabItem Header="{i:Loc Paths}"
                      Style="{StaticResource SettingsTabItemStyle}">
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -641,7 +652,7 @@
                                 Grid.Column="2"
                                 Margin="0,4"
                                 Style="{StaticResource ActionButton}"
-                                Content="浏览…"
+                                Content="{i:Loc Browse}"
                                 Click="BrowseYtDlp_Click"/>
 
                         <TextBlock Grid.Row="1"
@@ -659,7 +670,7 @@
                                 Grid.Column="2"
                                 Margin="0,4"
                                 Style="{StaticResource ActionButton}"
-                                Content="浏览…"
+                                Content="{i:Loc Browse}"
                                 Click="BrowseFFmpeg_Click"/>
 
                         <TextBlock Grid.Row="2"
@@ -677,7 +688,7 @@
                                 Grid.Column="2"
                                 Margin="0,4"
                                 Style="{StaticResource ActionButton}"
-                                Content="浏览…"
+                                Content="{i:Loc Browse}"
                                 Click="BrowseFFprobe_Click"/>
 
                         <TextBlock Grid.Row="3"
@@ -695,7 +706,7 @@
                                 Grid.Column="2"
                                 Margin="0,4"
                                 Style="{StaticResource ActionButton}"
-                                Content="浏览…"
+                                Content="{i:Loc Browse}"
                                 Click="BrowseAria2_Click"/>
 
                         <TextBlock Grid.Row="4"
@@ -713,7 +724,7 @@
                                 Grid.Column="2"
                                 Margin="0,4"
                                 Style="{StaticResource ActionButton}"
-                                Content="浏览…"
+                                Content="{i:Loc Browse}"
                                 Click="BrowseDeno_Click"/>
 
                         <StackPanel Grid.Row="5"
@@ -722,12 +733,12 @@
                                     Orientation="Horizontal">
 
                             <Button Style="{StaticResource PrimaryButton}"
-                                    Content="自动检测"
+                                    Content="{i:Loc AutoDetect}"
                                     Click="AutoDetect_Click"/>
 
                             <Button Margin="8,0,0,0"
                                     Style="{StaticResource ActionButton}"
-                                    Content="恢复应用管理版本"
+                                    Content="{i:Loc Managed}"
                                     Click="UseManaged_Click"/>
 
                         </StackPanel>
@@ -735,9 +746,9 @@
                         <TextBlock Grid.Row="6"
                                    Grid.ColumnSpan="3"
                                    Margin="0,12,0,0"
-                                   Foreground="{StaticResource MutedTextBrush}"
+                                   Foreground="{DynamicResource MutedTextBrush}"
                                    TextWrapping="Wrap"
-                                   Text="解析顺序：用户指定绝对路径 → LocalAppData Tools → 应用便携 tools → PATH。不会搜索用户下载目录，也不会修改系统 PATH。"/>
+                                   Text="{i:Loc PathsHelp}"/>
 
                     </Grid>
 
@@ -745,20 +756,26 @@
 
             </TabItem>
 
-            <TabItem Header="高级"
+            <TabItem Header="{i:Loc Advanced}"
                      Style="{StaticResource SettingsTabItemStyle}">
 
-                <StackPanel Margin="18">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="18">
 
-                    <CheckBox x:Name="DebugModeBox"
-                              Content="启用详细调试日志"/>
+                        <TextBlock Text="{i:Loc Theme}" Margin="0,0,0,6"/>
+                        <ComboBox x:Name="AppearanceBox" Width="200" HorizontalAlignment="Left"
+                                  AutomationProperties.Name="{i:Loc Theme}" Margin="0,0,0,18"/>
 
-                    <TextBlock Margin="0,12,0,0"
-                               Foreground="{StaticResource MutedTextBrush}"
-                               TextWrapping="Wrap"
-                               Text="日志仍会执行敏感信息脱敏和滚动保留。启用调试模式不会记录 Cookie 内容或完整敏感 URL。"/>
+                        <CheckBox x:Name="DebugModeBox"
+                                  Content="{i:Loc Debug}"/>
 
-                </StackPanel>
+                        <TextBlock Margin="0,12,0,0"
+                                   Foreground="{DynamicResource MutedTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Text="{i:Loc DebugHelp}"/>
+
+                    </StackPanel>
+                </ScrollViewer>
 
             </TabItem>
 
@@ -772,36 +789,35 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0"
-                        Orientation="Horizontal">
+            <WrapPanel Grid.Column="0">
 
                 <Button Style="{StaticResource ActionButton}"
-                        Content="导入设置"
+                        Content="{i:Loc ImportSettings}"
                         Click="Import_Click"/>
 
                 <Button Margin="8,0,0,0"
                         Style="{StaticResource ActionButton}"
-                        Content="导出设置"
+                        Content="{i:Loc ExportSettings}"
                         Click="Export_Click"/>
 
                 <Button Margin="8,0,0,0"
                         Style="{StaticResource ActionButton}"
-                        Content="恢复默认"
+                        Content="{i:Loc ResetDefaults}"
                         Click="Reset_Click"/>
 
-            </StackPanel>
+            </WrapPanel>
 
             <StackPanel Grid.Column="1"
                         Orientation="Horizontal">
 
                 <Button Style="{StaticResource ActionButton}"
-                        Content="取消"
+                        Content="{i:Loc Cancel}"
                         IsCancel="True"/>
 
                 <Button x:Name="SaveButton"
                         Margin="8,0,0,0"
                         Style="{StaticResource PrimaryButton}"
-                        Content="保存并应用"
+                        Content="{i:Loc Apply}"
                         IsDefault="True"
                         Click="Save_Click"/>
 

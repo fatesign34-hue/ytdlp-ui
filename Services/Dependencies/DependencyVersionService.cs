@@ -64,7 +64,17 @@ public sealed class DependencyVersionService : IDependencyVersionService
                 continue;
             }
 
-            if (!PortableExecutableInspector.IsX64(additionalPath))
+            bool companionIsX64;
+            try
+            {
+                companionIsX64 = PortableExecutableInspector.IsX64(additionalPath);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return Invalid(primaryPath, "ARCHITECTURE_READ_FAILED", exception.Message);
+            }
+
+            if (!companionIsX64)
             {
                 return new DependencyValidationResult(
                     false,

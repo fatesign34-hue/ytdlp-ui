@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using IDM_UltraV3Pro.Downloads;
 using IDM_UltraV3Pro.Logging;
+using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Services.History;
 using IDM_UltraV3Pro.Services.Statistics;
 
@@ -12,8 +13,10 @@ public sealed class DownloadActivityRecorder : IAsyncDisposable
     private readonly IHistoryService _history;
     private readonly IStatisticsService _statistics;
     private readonly ILoggingService _logging;
-    private readonly Channel<DownloadTaskTerminalEventArgs> _channel =
-        Channel.CreateUnbounded<DownloadTaskTerminalEventArgs>(new UnboundedChannelOptions
+    private sealed record Entry(DownloadAttempt Task, DownloadEngineResult? Result);
+
+    private readonly Channel<Entry> _channel =
+        Channel.CreateUnbounded<Entry>(new UnboundedChannelOptions
         {
             AllowSynchronousContinuations = false,
             SingleReader = true,
@@ -44,7 +47,7 @@ public sealed class DownloadActivityRecorder : IAsyncDisposable
 
     private void OnTaskTerminal(object? sender, DownloadTaskTerminalEventArgs e)
     {
-        if (!_channel.Writer.TryWrite(e))
+        if (!_channel.Writer.TryWrite(new Entry(e.Task.CaptureAttempt(), e.Result)))
         {
             _logging.Warning("ActivityRecorder", $"Unable to queue terminal record for task {e.Task.Id}.");
         }
@@ -52,16 +55,24 @@ public sealed class DownloadActivityRecorder : IAsyncDisposable
 
     private async Task WriterAsync()
     {
-        await foreach (DownloadTaskTerminalEventArgs item in _channel.Reader.ReadAllAsync().ConfigureAwait(false))
+        await foreach (Entry item in _channel.Reader.ReadAllAsync().ConfigureAwait(false))
         {
             try
             {
-                await _history.RecordAsync(item.Task, item.Result).ConfigureAwait(false);
-                await _statistics.RecordAsync(item.Task, item.Result).ConfigureAwait(false);
+                await _history.RecordAttemptAsync(item.Task, item.Result).ConfigureAwait(false);
             }
             catch (Exception exception)
             {
-                _logging.Error("ActivityRecorder", $"Unable to persist terminal task {item.Task.Id}.", exception);
+                _logging.Error("ActivityRecorder", $"Unable to persist history for {item.Task.Id}.", exception);
+            }
+
+            try
+            {
+                await _statistics.RecordAttemptAsync(item.Task, item.Result).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                _logging.Error("ActivityRecorder", $"Unable to persist statistics for {item.Task.Id}.", exception);
             }
         }
     }

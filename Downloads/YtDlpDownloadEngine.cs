@@ -23,6 +23,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
     private readonly IProcessRunner _processRunner;
     private readonly ICookieArgumentProvider _cookies;
     private readonly ILoggingService _logging;
+    internal YouTubeNetworkPolicy NetworkPolicy { get; init; } = YouTubeNetworkPolicy.SystemDefault;
 
     public YtDlpDownloadEngine(
         IDependencyResolver dependencies,
@@ -48,7 +49,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         DownloadTask task,
         CancellationToken cancellationToken = default)
     {
-        if (!UrlValidator.TryValidateHttps(task.Url, out _, out string error))
+        if (!UrlValidator.TryValidateHttps(task.Url, out Uri? mediaUri, out string error))
         {
             throw new ArgumentException(error, nameof(task));
         }
@@ -57,10 +58,10 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         AppSettings settings = _settings.Current;
         await using ICookieArgumentLease cookieArguments =
             await _cookies.CreateArgumentsAsync(settings, cancellationToken).ConfigureAwait(false);
-        List<string> arguments = BuildCommonArguments(tools, cookieArguments.Arguments);
+        List<string> arguments = BuildCommonArguments(tools, cookieArguments.Arguments, mediaUri!);
         arguments.Add("--dump-single-json");
         arguments.Add("--skip-download");
-        arguments.Add(task.DownloadPlaylist ? "--yes-playlist" : "--no-playlist");
+        AddPlaylistArguments(arguments, task);
         arguments.Add("--");
         arguments.Add(task.Url);
 
@@ -69,15 +70,23 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
             {
                 FileName = tools.YtDlp,
                 Arguments = arguments,
-                WorkingDirectory = task.SaveFolder,
+                WorkingDirectory = Directory.Exists(task.SaveFolder) ? task.SaveFolder : AppContext.BaseDirectory,
                 Timeout = TimeSpan.FromMinutes(2),
                 MaximumCapturedCharacters = 8 * 1024 * 1024
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (!result.IsSuccess)
         {
-            throw new InvalidOperationException(ClassifyError(result).Message);
+            var failure = ClassifyError(result, mediaUri!);
+            if (!task.DownloadPlaylist && YouTubeNetworkPolicy.AppliesTo(mediaUri!)
+                && YouTubeFailure.StopsDownload(failure.Code))
+            {
+                throw new MediaPreflightException(failure.Code, failure.Message);
+            }
+
+            throw new InvalidOperationException(failure.Message);
         }
 
         try
@@ -98,7 +107,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         IProgress<DownloadProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (!UrlValidator.TryValidateHttps(task.Url, out _, out string validationError))
+        if (!UrlValidator.TryValidateHttps(task.Url, out Uri? mediaUri, out string validationError))
         {
             return DownloadEngineResult.Failed("invalid_url", validationError);
         }
@@ -141,7 +150,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         List<string> arguments;
         try
         {
-            arguments = BuildDownloadArguments(task, tools, settings, saveFolder, ownedCookieArguments.Arguments);
+            arguments = BuildDownloadArguments(task, tools, settings, saveFolder, ownedCookieArguments.Arguments, mediaUri!);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -177,13 +186,11 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
                 }
 
                 string sanitized = SensitiveDataRedactor.Redact(line.Text);
-                if (line.Source == ProcessOutputSource.StandardError)
+                if (line.Source == ProcessOutputSource.StandardError
+                    && line.Text.Contains("ERROR:", StringComparison.OrdinalIgnoreCase))
                 {
                     task.AppendError(sanitized);
-                    if (line.Text.Contains("ERROR:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        Interlocked.Increment(ref reportedErrors);
-                    }
+                    Interlocked.Increment(ref reportedErrors);
                 }
                 else
                 {
@@ -216,7 +223,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
 
         if (existingFiles.Length > 0)
         {
-            (string Code, string Message) error = ClassifyError(processResult);
+            (string Code, string Message) error = ClassifyError(processResult, mediaUri!);
             return new DownloadEngineResult(
                 DownloadEngineOutcome.PartialSuccess,
                 existingFiles,
@@ -229,7 +236,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
                 Math.Max(1, reportedErrors));
         }
 
-        (string Code, string Message) failure = ClassifyError(processResult);
+        (string Code, string Message) failure = ClassifyError(processResult, mediaUri!);
         return DownloadEngineResult.Failed(failure.Code, failure.Message);
     }
 
@@ -257,13 +264,18 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         ResolvedTools tools,
         AppSettings settings,
         string saveFolder,
-        IReadOnlyList<string> cookieArguments)
+        IReadOnlyList<string> cookieArguments,
+        Uri mediaUri)
     {
-        List<string> arguments = BuildCommonArguments(tools, cookieArguments);
+        List<string> arguments = BuildCommonArguments(tools, cookieArguments, mediaUri);
         arguments.Add("--newline");
         arguments.Add("--progress");
         arguments.Add("--continue");
         arguments.Add("--part");
+        // A missing fragment must not be reported as a complete video.
+        arguments.AddRange(["--socket-timeout", "30", "--retries", "4", "--fragment-retries", "4",
+            "--retry-sleep", "http:exp=1:8", "--retry-sleep", "fragment:exp=1:8",
+            "--abort-on-unavailable-fragments"]);
         arguments.Add("--progress-template");
         arguments.Add(ProgressTemplate);
         arguments.Add("--progress-template");
@@ -280,7 +292,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         arguments.Add(task.DownloadPlaylist
             ? stableOutputStem + " [%(id)s].%(ext)s"
             : stableOutputStem + ".%(ext)s");
-        arguments.Add(task.DownloadPlaylist ? "--yes-playlist" : "--no-playlist");
+        AddPlaylistArguments(arguments, task);
 
         AddFormatArguments(arguments, task, settings);
         AddOptionalArguments(arguments, task, settings);
@@ -290,9 +302,22 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         return arguments;
     }
 
-    private static List<string> BuildCommonArguments(
+    private static void AddPlaylistArguments(List<string> arguments, DownloadTask task)
+    {
+        if (task.IsSingleMediaPreview)
+        {
+            // --no-playlist alone does not limit playlist-only URLs.
+            arguments.AddRange(["--no-playlist", "--playlist-items", "1"]);
+            return;
+        }
+
+        arguments.Add(task.DownloadPlaylist ? "--yes-playlist" : "--no-playlist");
+    }
+
+    private List<string> BuildCommonArguments(
         ResolvedTools tools,
-        IReadOnlyList<string> cookieArguments)
+        IReadOnlyList<string> cookieArguments,
+        Uri mediaUri)
     {
         List<string> arguments = new()
         {
@@ -301,6 +326,20 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
             "--ffmpeg-location", Path.GetDirectoryName(tools.FFmpeg)!,
             "--js-runtimes", $"deno:{tools.Deno}"
         };
+        try
+        {
+            if (NetworkPolicy.Resolve(mediaUri) is { } proxy)
+            {
+                arguments.AddRange(["--proxy", proxy]);
+                _logging.Debug("yt-dlp", "YouTube: using the Windows local proxy.");
+            }
+        }
+        catch (Exception ex) when (ex is System.Net.WebException or System.Net.Http.HttpRequestException
+            or InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
+        {
+            _logging.Warning("yt-dlp", $"Proxy discovery unavailable ({ex.GetType().Name}); keeping yt-dlp defaults.");
+        }
+
         arguments.AddRange(cookieArguments);
         return arguments;
     }
@@ -308,28 +347,29 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
     private static void AddFormatArguments(List<string> arguments, DownloadTask task, AppSettings settings)
     {
         string selected = task.SelectedFormat.Trim();
-        if (!string.IsNullOrWhiteSpace(selected))
-        {
-            arguments.Add("--format");
-            arguments.Add(selected);
-            return;
-        }
-
+        // An explicit stream replaces only the selector, never the post-processing options.
         switch (task.DownloadMode)
         {
             case DownloadMode.AudioOnly:
                 arguments.AddRange(new[]
                 {
-                    "--format", "bestaudio/best",
+                    "--format", selected.Length > 0 ? selected : "bestaudio/best",
                     "--extract-audio",
                     "--audio-format", NormalizeAudioFormat(task.PreferredAudioFormat, settings.PreferredAudioFormat)
                 });
                 break;
 
             case DownloadMode.BestCompatible:
+                if (selected.Length == 0 && task.Preset == MediaPreset.Compatibility)
+                {
+                    arguments.AddRange(["--format", "bv*+ba/b", "--format-sort", "vcodec:h264,acodec:aac,ext:mp4:m4a",
+                        "--merge-output-format", "mp4", "--remux-video", "mp4"]);
+                    break;
+                }
+
                 arguments.AddRange(new[]
                 {
-                    "--format", "best[ext=mp4]/best",
+                    "--format", selected.Length > 0 ? selected : "best[ext=mp4]/best",
                     "--merge-output-format", "mp4"
                 });
                 break;
@@ -339,12 +379,22 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
                 string selector = resolution == "best"
                     ? "bestvideo+bestaudio/best"
                     : $"bestvideo[height<={resolution}]+bestaudio/best[height<={resolution}]";
-                arguments.AddRange(new[] { "--format", selector });
+                bool presetVideo = task.Preset is MediaPreset.BestQuality or MediaPreset.SaveSpace or MediaPreset.Mp4FullHd;
+                if (presetVideo && selected.Length == 0)
+                {
+                    selector = resolution == "best" ? "bv*+ba/b" : $"bv*[height<={resolution}]+ba/b[height<={resolution}]";
+                    if (task.Preset == MediaPreset.SaveSpace)
+                    {
+                        arguments.AddRange(["--format-sort", "res,+size,+br"]);
+                    }
+                }
+
+                arguments.AddRange(new[] { "--format", selected.Length > 0 ? selected : selector });
                 string container = NormalizeContainer(task.PreferredContainer, settings.PreferredVideoContainer);
                 arguments.AddRange(new[] { "--merge-output-format", container });
-                if (settings.ForceMp4 && container == "mp4")
+                if (selected.Length > 0 || presetVideo || settings.ForceMp4 && container == "mp4")
                 {
-                    arguments.AddRange(new[] { "--remux-video", "mp4" });
+                    arguments.AddRange(new[] { "--remux-video", container });
                 }
 
                 break;
@@ -356,9 +406,9 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         int fragments = Math.Clamp(settings.FragmentThreads, 1, 32);
         arguments.AddRange(new[] { "--concurrent-fragments", fragments.ToString(CultureInfo.InvariantCulture) });
 
-        if (task.DownloadSubtitles || settings.DownloadSubtitle)
+        if (task.DownloadSubtitles || !task.UsePreviewOptions && settings.DownloadSubtitle)
         {
-            arguments.Add("--write-subs");
+            arguments.Add(task.AutomaticSubtitles ? "--write-auto-subs" : "--write-subs");
             string languages = string.IsNullOrWhiteSpace(task.SubtitleLanguages)
                 ? settings.SubtitleLanguages
                 : task.SubtitleLanguages;
@@ -368,7 +418,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
             }
         }
 
-        if (task.DownloadThumbnail || settings.DownloadThumbnail)
+        if (task.DownloadThumbnail || !task.UsePreviewOptions && settings.DownloadThumbnail)
         {
             arguments.Add("--write-thumbnail");
         }
@@ -401,7 +451,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
     private static string NormalizeAudioFormat(string primary, string fallback)
     {
         string value = (string.IsNullOrWhiteSpace(primary) ? fallback : primary).Trim().ToLowerInvariant();
-        return value is "mp3" or "m4a" or "opus" or "flac" or "wav" or "aac" ? value : "mp3";
+        return value is "best" or "mp3" or "m4a" or "opus" or "flac" or "wav" or "aac" ? value : "mp3";
     }
 
     private static MediaInfo ParseMediaInfo(string json)
@@ -412,7 +462,8 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         string? uploader = ReadString(root, "uploader") ?? ReadString(root, "channel");
         string? thumbnail = ReadString(root, "thumbnail");
         double? durationSeconds = ReadDouble(root, "duration");
-        bool isPlaylist = string.Equals(ReadString(root, "_type"), "playlist", StringComparison.OrdinalIgnoreCase);
+        bool isPlaylist = ReadString(root, "_type") is "playlist" or "multi_video"
+            || root.TryGetProperty("entries", out JsonElement entries) && entries.ValueKind == JsonValueKind.Array;
         int? playlistCount = ReadInt(root, "playlist_count");
 
         List<MediaFormatInfo> formats = new();
@@ -420,6 +471,14 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         {
             foreach (JsonElement format in formatArray.EnumerateArray())
             {
+                if (format.ValueKind != JsonValueKind.Object ||
+                    format.TryGetProperty("has_drm", out JsonElement drm) && drm.ValueKind == JsonValueKind.True)
+                {
+                    continue;
+                }
+
+                long? size = ReadLong(format, "filesize");
+                long? estimate = ReadLong(format, "filesize_approx");
                 formats.Add(new MediaFormatInfo(
                     ReadString(format, "format_id") ?? string.Empty,
                     ReadString(format, "format") ?? ReadString(format, "format_note") ?? string.Empty,
@@ -429,23 +488,55 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
                     ReadDouble(format, "fps"),
                     ReadString(format, "vcodec"),
                     ReadString(format, "acodec"),
-                    ReadLong(format, "filesize") ?? ReadLong(format, "filesize_approx"),
-                    ReadDouble(format, "tbr")));
+                    size is > 0 ? size : estimate is > 0 ? estimate : null,
+                    ReadDouble(format, "tbr"),
+                    size is not > 0 && estimate is > 0,
+                    ReadString(format, "dynamic_range"),
+                    ReadString(format, "language")));
             }
         }
 
         return new MediaInfo(
             title,
             uploader,
-            durationSeconds is > 0 ? TimeSpan.FromSeconds(durationSeconds.Value) : null,
+            durationSeconds is > 0 && durationSeconds < TimeSpan.MaxValue.TotalSeconds
+                ? TimeSpan.FromSeconds(durationSeconds.Value) : null,
             thumbnail,
             isPlaylist,
             playlistCount,
-            formats);
+            formats)
+        {
+            Subtitles = ReadSubtitles(root, "subtitles", false)
+                .Concat(ReadSubtitles(root, "automatic_captions", true)).ToArray()
+        };
     }
 
-    private static (string Code, string Message) ClassifyError(ProcessResult result)
+    private static IEnumerable<SubtitleTrack> ReadSubtitles(JsonElement root, string property, bool automatic)
     {
+        if (!root.TryGetProperty(property, out JsonElement tracks) || tracks.ValueKind != JsonValueKind.Object)
+        {
+            yield break;
+        }
+
+        foreach (JsonProperty track in tracks.EnumerateObject())
+        {
+            string key = track.Name;
+            if (track.Value.ValueKind == JsonValueKind.Array && track.Value.GetArrayLength() > 0
+                && key.Length is > 0 and <= 40 && char.IsAsciiLetter(key[0]) && key is not ("live_chat" or "all")
+                && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            {
+                yield return new SubtitleTrack(key, automatic);
+            }
+        }
+    }
+
+    private static (string Code, string Message) ClassifyError(ProcessResult result, Uri mediaUri)
+    {
+        if (YouTubeNetworkPolicy.AppliesTo(mediaUri) && result.Started)
+        {
+            return YouTubeFailure.Classify(result);
+        }
+
         string detail = SensitiveDataRedactor.Redact(
             string.IsNullOrWhiteSpace(result.StandardError) ? result.StartError ?? "yt-dlp 执行失败。" : result.StandardError);
         string lower = detail.ToLowerInvariant();
@@ -526,7 +617,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
     private static double? ReadDouble(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) &&
         value.ValueKind == JsonValueKind.Number &&
-        value.TryGetDouble(out double result)
+            value.TryGetDouble(out double result) && double.IsFinite(result)
             ? result
             : null;
 
