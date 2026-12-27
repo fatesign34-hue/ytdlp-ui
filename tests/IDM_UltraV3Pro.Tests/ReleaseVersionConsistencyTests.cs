@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using IDM_UltraV3Pro.Downloads;
 using IDM_UltraV3Pro.Services.Dependencies;
+using IDM_UltraV3Pro.Services.Paths;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace IDM_UltraV3Pro.Tests;
@@ -19,15 +20,27 @@ public sealed class ReleaseVersionConsistencyTests
     public void CandidateLabelAndInstallerLanguageArePackagedIndependentlyOfDeveloperMachine()
     {
         string root = FindProjectRoot();
-        Assert.AreEqual("3.1.0-rc.1", Infrastructure.ApplicationVersion.Display);
-        string script = File.ReadAllText(Path.Combine(root, "installer", "IDM_UltraV3Pro.iss"));
-        StringAssert.Contains(script, "AppVerName={#MyAppName} {#MyAppVersion} RC1");
+        Assert.AreEqual(ExpectedProductVersion, Infrastructure.ApplicationVersion.Display);
+        string script = File.ReadAllText(Path.Combine(root, "installer", "ytdlp-ui.iss"));
+        Assert.AreEqual("AppVerName={#MyAppName} {#MyAppVersion}",
+            script.Split('\n').Single(line => line.StartsWith("AppVerName=", StringComparison.Ordinal)).TrimEnd());
         StringAssert.Contains(script, "compiler:Default.isl,ChineseSimplified.isl");
         StringAssert.Contains(script, "SuppressibleMsgBox(");
         StringAssert.Contains(script, "MB_YESNO or MB_DEFBUTTON2");
         string messages = File.ReadAllText(Path.Combine(root, "installer", "ChineseSimplified.isl"));
         StringAssert.Contains(messages, "LanguageID=$0804");
         StringAssert.Contains(messages, "WizardReady=准备安装");
+    }
+
+    [TestMethod]
+    public void SecondaryProcessExitsBeforeInitializingUserDataServices()
+    {
+        string startup = File.ReadAllText(Path.Combine(FindProjectRoot(), "App.xaml.cs"));
+        int guard = startup.IndexOf("SingleInstanceGuard.Acquire()", StringComparison.Ordinal);
+        int duplicate = startup.IndexOf("if (!_singleInstance.IsPrimaryInstance)", StringComparison.Ordinal);
+        int exit = startup.IndexOf("Shutdown(0)", StringComparison.Ordinal);
+        int services = startup.IndexOf("ApplicationServices.CreateAsync(", StringComparison.Ordinal);
+        Assert.IsTrue(guard >= 0 && guard < duplicate && duplicate < exit && exit < services);
     }
 
     [TestMethod]
@@ -64,7 +77,7 @@ public sealed class ReleaseVersionConsistencyTests
     public void ProjectAndAssemblyVersionsAre310()
     {
         string projectRoot = FindProjectRoot();
-        XDocument project = XDocument.Load(Path.Combine(projectRoot, "IDM_UltraV3Pro.csproj"));
+        XDocument project = XDocument.Load(Path.Combine(projectRoot, "ytdlp-ui.csproj"));
 
         Assert.AreEqual(ExpectedProductVersion, ReadSingleProjectProperty(project, "Version"));
         Assert.AreEqual(ExpectedAssemblyVersion, ReadSingleProjectProperty(project, "AssemblyVersion"));
@@ -83,17 +96,17 @@ public sealed class ReleaseVersionConsistencyTests
             .Descendants()
             .Single(element => element.Name.LocalName == "assemblyIdentity");
         string installer = File.ReadAllText(
-            Path.Combine(projectRoot, "installer", "IDM_UltraV3Pro.iss"));
+            Path.Combine(projectRoot, "installer", "ytdlp-ui.iss"));
 
         Assert.AreEqual(ExpectedAssemblyVersion, assemblyIdentity.Attribute("version")?.Value);
         StringAssert.Contains(installer, "#define MyAppVersion \"3.1.0\"");
-        StringAssert.Contains(installer, "OutputBaseFilename=IDM_UltraV3Pro_Setup_3.1.0");
+        StringAssert.Contains(installer, "OutputBaseFilename=ytdlp-ui-Setup-3.1.0");
     }
 
     [TestMethod]
     public void UpgradeDoesNotDeleteUnknownFilesOrPackagePrivateData()
     {
-        string script = File.ReadAllText(Path.Combine(FindProjectRoot(), "installer", "IDM_UltraV3Pro.iss"));
+        string script = File.ReadAllText(Path.Combine(FindProjectRoot(), "installer", "ytdlp-ui.iss"));
         Assert.IsFalse(Regex.IsMatch(script, @"(?im)^\s*\[InstallDelete\]"));
         StringAssert.Contains(script, "PrivilegesRequired=lowest");
         StringAssert.Contains(script, "UsePreviousAppDir=yes");
@@ -108,7 +121,7 @@ public sealed class ReleaseVersionConsistencyTests
     [TestMethod]
     public void InstallerOnlyRetiresThePreviousUninstallLinkAfterVerifyingItsReplacement()
     {
-        string script = File.ReadAllText(Path.Combine(FindProjectRoot(), "installer", "IDM_UltraV3Pro.iss"));
+        string script = File.ReadAllText(Path.Combine(FindProjectRoot(), "installer", "ytdlp-ui.iss"));
         string icon = script.Split('\n').Single(line => line.Contains("Filename: \"{uninstallexe}\"", StringComparison.Ordinal));
         StringAssert.Contains(icon, "Check: CanCreateUninstallLink");
         StringAssert.Contains(script, @"{group}\卸载 {#MyAppName}.lnk");
@@ -116,17 +129,74 @@ public sealed class ReleaseVersionConsistencyTests
         StringAssert.Contains(script, "RegQueryStringValue(HKCU, UninstallRegistryKey, 'UninstallString', PreviousUninstaller)");
         StringAssert.Contains(script, "SameText(RemoveQuotes(PreviousUninstaller), ExpandConstant('{uninstallexe}'))");
         StringAssert.Contains(script, "FILE_ATTRIBUTE_REPARSE_POINT");
-        StringAssert.Contains(script, "SameText(Link.TargetPath, ExpandConstant('{uninstallexe}'))");
+        StringAssert.Contains(script, "TargetsFile(Path, ExpandConstant('{uninstallexe}'))");
+        StringAssert.Contains(script, "SameText(Link.TargetPath, Target)");
         StringAssert.Contains(script, "Link.Arguments = ''");
 
         string cleanup = script[script.IndexOf("procedure CurStepChanged", StringComparison.Ordinal)..];
-        int deletion = cleanup.IndexOf("DeleteFile(Obsolete)", StringComparison.Ordinal);
+        int deletion = cleanup.IndexOf("RetireShortcut(Obsolete, ExpandConstant('{uninstallexe}'))", StringComparison.Ordinal);
         Assert.IsTrue(deletion > 0);
         string guards = cleanup[..deletion];
         StringAssert.Contains(guards, "CurStep <> ssPostInstall");
         StringAssert.Contains(guards, "IsOurUninstallLink(Selected)");
         StringAssert.Contains(guards, "IsOurUninstallLink(Obsolete)");
-        Assert.AreEqual(1, Regex.Matches(script, @"(?i)\bDeleteFile\s*\(").Count);
+        StringAssert.Contains(script, "if TargetsFile(Obsolete, Target) then");
+        CollectionAssert.AreEquivalent(new[] { "DeleteFile(Obsolete)", "DeleteFile(LegacyExe)" },
+            Regex.Matches(script, @"(?i)\bDeleteFile\s*\([^)]*\)").Select(m => m.Value).ToArray());
+    }
+
+    [TestMethod]
+    public void ProductAssemblyAndDistributionFilesShareTheNewName()
+    {
+        const string name = "ytdlp-ui";
+        var assembly = typeof(FileDownloadService).Assembly;
+        Assert.AreEqual(name, Infrastructure.ApplicationVersion.Name);
+        Assert.AreEqual(name, assembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product);
+        string root = FindProjectRoot();
+        string setup = File.ReadAllText(Path.Combine(root, "installer", "ytdlp-ui.iss"));
+        StringAssert.Contains(setup, $"#define MyAppName \"{name}\"");
+        StringAssert.Contains(setup, $"#define MyAppExeName \"{name}.exe\"");
+        StringAssert.Contains(setup, @"DefaultDirName={localappdata}\Programs\{#MyAppName}");
+        string file = $"{name}-Setup-{ExpectedProductVersion}";
+        StringAssert.Contains(setup, $"OutputBaseFilename={file}");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(root, "scripts", "build-installer.ps1")), file + ".exe");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(root, ".github", "workflows", "windows-ci.yml")), file + ".exe");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(root, "scripts", "package-source.ps1")), name + "-$Version-source.zip");
+    }
+
+    [TestMethod]
+    public void RenameKeepsExistingDataAndInstanceIdentity()
+    {
+        using var temp = new TestDirectory();
+        var paths = new ApplicationPathService(temp.Root, temp.Combine("roaming"));
+        string root = temp.Combine("IDM_UltraV3Pro");
+        Assert.AreEqual(Path.Combine(root, "Config", "settings.json"), paths.SettingsFilePath);
+        Assert.AreEqual(Path.Combine(root, "Data", "download-history.json"), paths.HistoryFilePath);
+        Assert.AreEqual(Path.Combine(root, "Data", "statistics.json"), paths.StatisticsFilePath);
+        Assert.AreEqual(Path.Combine(root, "Tools"), paths.ToolsDirectory);
+        string setup = File.ReadAllText(Path.Combine(FindProjectRoot(), "installer", "ytdlp-ui.iss"));
+        StringAssert.Contains(setup, "#define MyAppId \"{{2B03F5B3-65AE-4A39-A071-6649CF7D1358}\"");
+        StringAssert.Contains(setup, @"AppMutex=Local\IDM_UltraV3Pro_2B03F5B3-65AE-4A39-A071-6649CF7D1358");
+    }
+
+    [TestMethod]
+    public void UpgradeVerifiesPreviousIdentityAndNewShortcutsBeforeRetiringLegacyNames()
+    {
+        string setup = File.ReadAllText(Path.Combine(FindProjectRoot(), "installer", "ytdlp-ui.iss"));
+        StringAssert.Contains(setup, "UsePreviousGroup=no");
+        StringAssert.Contains(setup, "Check: CanCreateMenuLink");
+        StringAssert.Contains(setup, "Check: CanCreateDesktopLink");
+        StringAssert.Contains(setup, "SameText(RemoveQuotes(PreviousIcon), Path)");
+        StringAssert.Contains(setup, "GetSHA256OfFile(Path)");
+        Assert.AreEqual(3, Regex.Matches(setup, "SameText\\(Digest, '[0-9A-F]{64}'\\)").Count);
+        string upgrade = setup[setup.IndexOf("procedure UpgradeLegacyName", StringComparison.Ordinal)..];
+        int firstRemoval = upgrade.IndexOf("RetireShortcut(LegacyMenu, LegacyExe)", StringComparison.Ordinal);
+        Assert.IsTrue(firstRemoval > 0);
+        StringAssert.Contains(upgrade[..firstRemoval], "not KnownLegacyExe(LegacyExe)");
+        StringAssert.Contains(upgrade[..firstRemoval], @"TargetsFile(ExpandConstant('{group}\{#MyAppName}.lnk'), NewExe)");
+        StringAssert.Contains(upgrade, "not FileOrDirExists(LegacyMenu) and not FileOrDirExists(LegacyDesktop)");
+        StringAssert.Contains(upgrade, "if IsOurUninstallLink(Selected) then");
+        Assert.IsTrue(upgrade.IndexOf("DeleteFile(LegacyExe)", StringComparison.Ordinal) > firstRemoval);
     }
 
     [TestMethod]
@@ -166,10 +236,10 @@ public sealed class ReleaseVersionConsistencyTests
         HttpClient directClient = ReadPrivateHttpClient(directHttp, "_client");
 
         Assert.AreEqual(
-            "IDM-Ultra-V3-Pro/3.1.0",
+            "ytdlp-ui/3.1.0",
             dependencyClient.DefaultRequestHeaders.UserAgent.ToString());
         Assert.AreEqual(
-            "IDM-UltraV3Pro/3.1.0",
+            "ytdlp-ui/3.1.0",
             directClient.DefaultRequestHeaders.UserAgent.ToString());
     }
 
@@ -210,9 +280,10 @@ public sealed class ReleaseVersionConsistencyTests
             "README-SOFT-PAUSE.md",
             Path.Combine("docs", "architecture.md"),
             Path.Combine("docs", "build-and-release.md"),
+            Path.Combine("docs", "manual-acceptance.md"),
             Path.Combine("docs", "final-verification.md"),
             Path.Combine("docs", "privacy.md"),
-            Path.Combine("installer", "IDM_UltraV3Pro.iss"),
+            Path.Combine("installer", "ytdlp-ui.iss"),
             Path.Combine("Services", "Settings", "SettingsService.cs")
         };
 
@@ -230,7 +301,7 @@ public sealed class ReleaseVersionConsistencyTests
         DirectoryInfo? current = new(AppContext.BaseDirectory);
         while (current is not null)
         {
-            if (File.Exists(Path.Combine(current.FullName, "IDM_UltraV3Pro.csproj")))
+            if (File.Exists(Path.Combine(current.FullName, "ytdlp-ui.csproj")))
             {
                 return current.FullName;
             }
@@ -238,7 +309,7 @@ public sealed class ReleaseVersionConsistencyTests
             current = current.Parent;
         }
 
-        throw new DirectoryNotFoundException("Could not locate the IDM_UltraV3Pro project root.");
+        throw new DirectoryNotFoundException("Could not locate the ytdlp-ui project root.");
     }
 
     private static string ReadSingleProjectProperty(XDocument project, string propertyName) =>

@@ -21,11 +21,17 @@ can differ from the recommendation; an empty match cannot be submitted.
 The picker debounces name edits and rejects stale checks. `RequestedOutputStem` is a
 sanitized preference, not the collision-resolved preview. The queue checks again at
 commit, retaining its original reservation across retry and soft resume. Neither the
-media title nor the engine's final path is inferred from this text field.
+media title nor the engine's final path is inferred from this text field. Removing a
+finished row releases its in-memory reservation only. Disk collisions, including
+partial files, are still checked when a new download reserves a name.
+
+Terminal notifications are deduplicated by attempt on the task. Cancelling a wait
+for queue shutdown does not cancel the shared cleanup operation. The activity
+recorder drains after workers stop and before the log is disposed.
 
 ## Composition and startup
 
-`App.xaml` has no `StartupUri`. `App.OnStartup` creates the composition root in `App/ApplicationServices.cs`, initializes paths, logging, settings/history/statistics, registers global exception handlers, acquires a per-user single-instance mutex and then displays `MainWindow`. `MainWindow` performs an asynchronous dependency status check; missing tools open the dependency manager without preventing the application shell from loading.
+`App.xaml` has no `StartupUri`. `App.OnStartup` acquires the session-local single-instance mutex first. Only the primary process creates the composition root in `App/ApplicationServices.cs`, initializes paths, logging, settings/history/statistics, registers global exception handlers and displays `MainWindow`. `MainWindow` performs an asynchronous dependency status check; missing tools open the dependency manager without preventing the application shell from loading.
 
 The project deliberately uses a small manual composition root instead of adding a runtime dependency-injection package. Interfaces still define testable service boundaries and can be moved to a container later without changing consumers.
 

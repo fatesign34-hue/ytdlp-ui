@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$project = Join-Path $projectRoot 'IDM_UltraV3Pro.csproj'
+$project = Join-Path $projectRoot 'ytdlp-ui.csproj'
 $profile = Join-Path $projectRoot "Properties\PublishProfiles\$Runtime.pubxml"
 $publishDirectory = Join-Path $projectRoot "artifacts\publish\$Runtime"
 
@@ -44,12 +44,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE"
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $publishDirectory 'IDM_UltraV3Pro.exe') -PathType Leaf)) {
+if (-not (Test-Path -LiteralPath (Join-Path $publishDirectory 'ytdlp-ui.exe') -PathType Leaf)) {
     throw "Published executable was not produced in $publishDirectory"
 }
 
 # Use the runtime packs selected by this restore, not a hard-coded SDK patch.
-$assets = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'artifacts/obj/IDM_UltraV3Pro/project.assets.json') | ConvertFrom-Json -AsHashtable
+$assets = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'artifacts/obj/ytdlp-ui/project.assets.json') | ConvertFrom-Json -AsHashtable
 $packs = $assets.project.frameworks.Values.downloadDependencies
 $notices = New-Item -ItemType Directory -Path (Join-Path $publishDirectory 'Notices')
 foreach ($framework in 'NETCore', 'WindowsDesktop') {

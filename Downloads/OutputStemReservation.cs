@@ -57,6 +57,29 @@ internal sealed class OutputStemReservation
         }
     }
 
+    public void Release(DownloadTask task)
+    {
+        if (!task.TryGetCommittedOutputStem(out string stem))
+        {
+            return;
+        }
+
+        string directory = NormalizeDirectory(task.SaveFolder);
+        lock (_syncRoot)
+        {
+            if (_reservedByDirectory.TryGetValue(directory, out var reservations)
+                && reservations.TryGetValue(stem, out Guid owner) && owner == task.Id)
+            {
+                // Only release the in-memory claim. Existing files (including .part) still win.
+                reservations.Remove(stem);
+                if (reservations.Count == 0)
+                {
+                    _reservedByDirectory.Remove(directory);
+                }
+            }
+        }
+    }
+
     internal static string SanitizeStem(string name) =>
         FileNameSanitizer.Sanitize(name, fallback: "download", maximumLength: MaximumStemLength);
 

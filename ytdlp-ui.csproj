@@ -7,14 +7,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
 
-    <AssemblyName>IDM_UltraV3Pro</AssemblyName>
+    <AssemblyName>ytdlp-ui</AssemblyName>
     <RootNamespace>IDM_UltraV3Pro</RootNamespace>
-    <Product>IDM Ultra V3 Pro</Product>
-    <Authors>IDM Ultra V3 Pro contributors</Authors>
+    <Product>$(AssemblyName)</Product>
+    <Authors>ytdlp-ui contributors</Authors>
     <Description>A secure, user-scoped Windows download manager powered by yt-dlp, FFmpeg, and optional aria2.</Description>
     <Copyright>Copyright © 2026 IDM Ultra V3 Pro contributors</Copyright>
     <Version>3.1.0</Version>
-    <InformationalVersion>3.1.0-rc.1</InformationalVersion>
+    <InformationalVersion>$(Version)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyVersion>3.1.0.0</AssemblyVersion>
     <FileVersion>3.1.0.0</FileVersion>
@@ -32,7 +32,7 @@
     <DebugSymbols>false</DebugSymbols>
     <Optimize>true</Optimize>
     <!-- Keep generated file-local type identities independent of the checkout directory. -->
-    <PathMap>$(MSBuildProjectDirectory)=/_/IDM_UltraV3Pro</PathMap>
+    <PathMap>$(MSBuildProjectDirectory)=/_/ytdlp-ui</PathMap>
   </PropertyGroup>
 
   <ItemGroup>

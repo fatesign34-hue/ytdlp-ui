@@ -1,6 +1,6 @@
 # Third-party notices
 
-IDM Ultra V3 Pro does not claim ownership of third-party tools. The default installer uses the online-bootstrap model: these executables are downloaded only after user confirmation and are not committed to the source tree or bundled in the application installer.
+ytdlp-ui does not claim ownership of third-party tools. The default installer uses the online-bootstrap model: these executables are downloaded only after user confirmation and are not committed to the source tree or bundled in the application installer.
 
 ## Managed runtime tools
 

@@ -28,7 +28,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
     private readonly ConcurrentDictionary<Guid, Guid> _queued = new();
     private readonly ConcurrentDictionary<Guid, byte> _running = new();
     private readonly ConcurrentDictionary<Guid, ActiveDownloadSession> _activeSessions = new();
-    private readonly ConcurrentDictionary<(Guid Id, int Retry), byte> _terminalNotifications = new();
+    private readonly Lazy<Task> _stop;
     private readonly ObservableCollection<DownloadTask> _mutableTasks = new();
     private readonly OutputStemReservation _outputStems = new();
     private readonly ConditionalWeakTable<DownloadTask, PreviewStamp> _previews = new();
@@ -46,6 +46,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
         TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;
+        _stop = new Lazy<Task>(StopCoreAsync);
         _engines = engines.ToDictionary(engine => engine.EngineType);
         _settings = settings;
         _dispatcher = dispatcher;
@@ -132,6 +133,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
     {
         ArgumentNullException.ThrowIfNull(task);
         ThrowIfStopped();
+        cancellationToken.ThrowIfCancellationRequested();
         if (!UrlValidator.TryValidateHttps(task.Url, out _, out string error))
         {
             throw new ArgumentException(error, nameof(task));
@@ -142,17 +144,21 @@ public sealed class DownloadQueueService : IDownloadQueueService
             task.SaveFolder = _settings.Current.DownloadPath;
         }
 
-        bool alreadyTracked = _taskIndex.ContainsKey(task.Id);
-        task.PrepareForQueue(isRetry: false);
-        if (!alreadyTracked)
+        // A cancelled dispatcher operation must not leave a hidden task in the index.
+        await _dispatcher.InvokeAsync(() =>
         {
-            _taskIndex[task.Id] = task;
-            await _dispatcher.InvokeAsync(() => _mutableTasks.Add(task), cancellationToken).ConfigureAwait(false);
-        }
+            ThrowIfStopped();
+            cancellationToken.ThrowIfCancellationRequested();
+            task.PrepareForQueue(isRetry: false);
+            if (_taskIndex.TryAdd(task.Id, task))
+            {
+                _mutableTasks.Add(task);
+            }
+        }, cancellationToken).ConfigureAwait(false);
 
         try
         {
-            await WriteQueuedAsync(task, cancellationToken).ConfigureAwait(false);
+            await WriteQueuedAsync(task, _shutdown.Token).ConfigureAwait(false);
         }
         catch
         {
@@ -160,6 +166,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
             if (task.Status == DownloadStatus.Queued)
             {
                 task.MarkCancelled();
+                NotifyTerminalOnce(task, null);
             }
 
             throw;
@@ -194,6 +201,11 @@ public sealed class DownloadQueueService : IDownloadQueueService
 
             task.RequestCancellation();
             session.Cancel();
+            if (task.Status == DownloadStatus.WaitingForDependency)
+            {
+                HandleInterruptedTask(task, session);
+            }
+
             RaiseQueueChanged();
             return Task.FromResult(TaskOperationResult.Localized(true, "CancelRequested"));
         }
@@ -230,7 +242,8 @@ public sealed class DownloadQueueService : IDownloadQueueService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (!task.CanRetry && task.Status != DownloadStatus.WaitingForDependency)
+        if (!_taskIndex.ContainsKey(task.Id)
+            || (!task.CanRetry && task.Status != DownloadStatus.WaitingForDependency))
         {
             return TaskOperationResult.Localized(false, "NoRetry");
         }
@@ -335,7 +348,8 @@ public sealed class DownloadQueueService : IDownloadQueueService
     public async Task<bool> RemoveAsync(DownloadTask task, bool deleteDownloadedFiles = false)
     {
         ArgumentNullException.ThrowIfNull(task);
-        if (task.CanCancel || _running.ContainsKey(task.Id) || _activeSessions.ContainsKey(task.Id))
+        if (task.CanCancel || _running.ContainsKey(task.Id) || _activeSessions.ContainsKey(task.Id)
+            || !_taskIndex.ContainsKey(task.Id))
         {
             return false;
         }
@@ -351,8 +365,13 @@ public sealed class DownloadQueueService : IDownloadQueueService
             }
         }
 
-        _taskIndex.TryRemove(task.Id, out _);
+        if (!_taskIndex.TryRemove(task.Id, out _))
+        {
+            return false;
+        }
+
         await _dispatcher.InvokeAsync(() => _mutableTasks.Remove(task)).ConfigureAwait(false);
+        _outputStems.Release(task);
         task.Dispose();
         RaiseQueueChanged();
         return true;
@@ -375,13 +394,13 @@ public sealed class DownloadQueueService : IDownloadQueueService
         return removed;
     }
 
-    public async Task StopAsync(CancellationToken cancellationToken = default)
-    {
-        if (Interlocked.Exchange(ref _stopped, 1) != 0)
-        {
-            return;
-        }
+    // A caller may abandon its wait, but cleanup is shared with all subsequent callers and disposal.
+    public Task StopAsync(CancellationToken cancellationToken = default) =>
+        _stop.Value.WaitAsync(cancellationToken);
 
+    private async Task StopCoreAsync()
+    {
+        Interlocked.Exchange(ref _stopped, 1);
         _settings.SettingsChanged -= OnSettingsChanged;
         _channel.Writer.TryComplete();
 
@@ -415,10 +434,11 @@ public sealed class DownloadQueueService : IDownloadQueueService
             }
         }
 
-        await Task.WhenAll(_workers).WaitAsync(cancellationToken).ConfigureAwait(false);
+        await Task.WhenAll(_workers).ConfigureAwait(false);
 
-        foreach (DownloadTask task in _taskIndex.Values.Where(task => task.Status == DownloadStatus.Paused))
+        foreach (DownloadTask task in _taskIndex.Values.Where(task => task.CanCancel))
         {
+            _queued.TryRemove(task.Id, out _);
             task.MarkCancelled();
             NotifyTerminalOnce(task, null);
         }
@@ -492,8 +512,9 @@ public sealed class DownloadQueueService : IDownloadQueueService
                     RaiseQueueChanged();
                     await ExecuteTaskAsync(task, session).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException)
-                    when (linked.IsCancellationRequested || session?.Cancellation.IsCancellationRequested == true)
+                catch (Exception exception) when (
+                    (exception is OperationCanceledException or IOException or ObjectDisposedException)
+                    && (linked.IsCancellationRequested || session?.Cancellation.IsCancellationRequested == true))
                 {
                     if (session is not null && task.AttemptId == work.AttemptId)
                     {
@@ -571,8 +592,10 @@ public sealed class DownloadQueueService : IDownloadQueueService
             }
             catch (FileNotFoundException exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 task.AppendInfo(exception.Message);
                 task.TransitionTo(DownloadStatus.WaitingForDependency);
+                cancellationToken.ThrowIfCancellationRequested();
                 return;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -720,7 +743,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
 
     private void NotifyTerminalOnce(DownloadTask task, DownloadEngineResult? result)
     {
-        if (_terminalNotifications.TryAdd((task.Id, task.RetryCount), 0))
+        if (task.TryMarkTerminalReported())
         {
             TaskTerminal?.Invoke(this, new DownloadTaskTerminalEventArgs(task, result));
         }

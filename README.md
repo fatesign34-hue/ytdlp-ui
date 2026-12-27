@@ -1,8 +1,8 @@
-# IDM Ultra V3 Pro
+# ytdlp-ui
 
 ## About / 多语言简介
 
-| Language | IDM Ultra V3 Pro · Windows x64 · WPF / .NET · yt-dlp · FFmpeg · aria2 |
+| Language | ytdlp-ui · Windows x64 · WPF / .NET · yt-dlp · FFmpeg · aria2 |
 |---|---|
 | 简体中文 | Windows 下载管理器，支持媒体与 HTTPS 文件下载、任务队列和断点续传。 |
 | 繁體中文 | Windows 下載管理員，支援媒體與 HTTPS 檔案下載、工作佇列及續傳。 |
@@ -15,35 +15,35 @@
 | Português (Brasil) | Gerenciador de downloads para Windows com fila e retomada de downloads de mídia e arquivos HTTPS. |
 | Русский | Менеджер загрузок для Windows с очередью и докачкой медиафайлов и файлов по HTTPS. |
 
-**3.1.0-rc.1:** Settings → Language → Save & apply. The published 3.0.3 RC1 does not include this language switcher.
+**3.1.0:** Settings → Language → Save & apply. The published 3.0.3 RC1 does not include this language switcher.
 Only download content you are allowed to access and save. Resume support depends on the source.
 
 ## 项目说明
 
-IDM Ultra V3 Pro 是面向 Windows 10/11 x64 的 WPF 下载管理器。它可以下载用户有权获取的普通 HTTPS 文件，并通过 yt-dlp 获取受支持站点的公开视频或音频；FFmpeg 用于合并、封装、转码和媒体探测，aria2 仅作为普通文件直链的可选加速器。
+ytdlp-ui（原名 IDM Ultra V3 Pro）是面向 Windows 10/11 x64 的 WPF 下载管理器。它可以下载用户有权获取的普通 HTTPS 文件，并通过 yt-dlp 获取受支持站点的公开视频或音频；FFmpeg 用于合并、封装、转码和媒体探测，aria2 仅作为普通文件直链的可选加速器。
 
-**[下载 3.1.0 RC1（Windows x64）](https://github.com/fatesign34-hue/IDM-UltraV3Pro/releases/tag/v3.1.0-rc.1)** · [本地构建与验证](docs/build-and-release.md)
+**[下载 3.1.0 RC1（Windows x64）](https://github.com/fatesign34-hue/ytdlp-ui/releases/tag/v3.1.0-rc.1)** · [本地构建与验证](docs/build-and-release.md)
 
-这是预发布版，不是已完成全部验收的稳定版。请在发布页查看本版测试结果和已知限制。[历史验收记录](docs/final-verification.md)仅适用于 3.0.3。
+上面的链接仍是旧名称下发布的 RC1，安装包为 `IDM_UltraV3Pro_Setup_3.1.0.exe`。本仓库当前源码使用新名称，尚未发布稳定版。新旧包的数字版本均为 3.1.0，必须使用各自的校验清单。[历史验收记录](docs/final-verification.md)仅适用于 3.0.3。
 
 在小屏或高缩放下，格式选择窗中部可滚动查看文件名和保存目录，底部保留入队按钮。选中下载历史后，可在表格下方查看并复制完整标题和路径。
 
-本项目独立开发，与 Internet Download Manager 及其开发商无官方关联。
+这是独立开发的第三方图形界面，与 yt-dlp 官方项目及 Internet Download Manager 均无官方关联。
 
 本项目不提供 DRM、付费墙、登录权限或访问控制绕过功能。使用者必须遵守内容许可、站点条款和适用法律。
 
-## 安装与首次启动（3.1.0 RC1）
+## 安装与首次启动（ytdlp-ui 3.1.0 本地测试版）
 
-从 [3.1.0 RC1 发布页](https://github.com/fatesign34-hue/IDM-UltraV3Pro/releases/tag/v3.1.0-rc.1) 的 Assets 下载安装包和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，运行 `Get-FileHash -Algorithm SHA256 .\IDM_UltraV3Pro_Setup_3.1.0.exe`。若摘要与清单中同名文件不一致，请停止安装。候选安装包未签名，请保留 Windows 安全保护。
+以下步骤使用的是**改名后重新构建的安装包**，不是 RC1。若附有 `SHA256SUMS.txt`，可在安装包目录运行 `Get-FileHash -Algorithm SHA256 .\ytdlp-ui-Setup-3.1.0.exe` 对照同名条目。若摘要不一致，请停止安装。未签名的测试版本不能通过摘要确认发布者身份，请保留 Windows 安全保护。
 
-1. 运行 `IDM_UltraV3Pro_Setup_3.1.0.exe`。默认按当前用户安装到 `%LocalAppData%\Programs\IDM Ultra V3 Pro`，不要求管理员权限。
+1. 退出正在运行的旧版，运行 `ytdlp-ui-Setup-3.1.0.exe`。默认按当前用户安装到 `%LocalAppData%\Programs\ytdlp-ui`，不要求管理员权限。原位升级会保留旧版安装目录，无须先卸载或手动移动数据。
 2. 安装结束后启动应用。缺少关键工具时会打开依赖管理向导；应用本身仍可启动，不会因离线或依赖损坏直接崩溃。
 3. 查看组件版本、来源和许可证，确认后再下载。工具安装到 `%LocalAppData%\IDM_UltraV3Pro\Tools`，不会修改系统 `PATH`。
 4. 离线环境可在“依赖管理”中导入与清单版本匹配的本地 EXE 或 ZIP；导入内容同样会经过哈希、架构和版本验证。
 
 安装器采用小体积的在线引导方案，不把 yt-dlp、FFmpeg、Deno 或 aria2 二进制直接混入源码/安装包。卸载默认保留配置、历史、工具和用户下载文件；卸载时可选择额外清理缓存和托管工具，但不会删除下载内容。
 
-## 使用（3.1.0 RC1）
+## 使用（3.1.0）
 
 - 在“设置”窗口顶部找到 **Language**，选择界面语言后保存。默认跟随系统，不支持的系统语言回退到英语。切换不更改字幕语言、媒体标题、文件名或历史记录。诊断日志和部分引擎错误保留原文。
 
@@ -64,7 +64,7 @@ IDM Ultra V3 Pro 是面向 Windows 10/11 x64 的 WPF 下载管理器。它可以
 
 ## 手动配置依赖
 
-3.1.0 RC1要求 yt-dlp 2026.12.12 或更高版本。旧版可能能解析 YouTube 标题，但请求媒体时返回 403。请在“依赖管理”中更新，或离线导入与清单匹配的官方 Windows x64 文件。自定义路径验证失败时，若托管版本验证通过，解析与下载都会使用托管版本，原路径设置不变。此更新不能解决所有 403，也不能替代访问权限。
+3.1.0 要求 yt-dlp 2026.12.12 或更高版本。旧版可能能解析 YouTube 标题，但请求媒体时返回 403。请在“依赖管理”中更新，或离线导入与清单匹配的官方 Windows x64 文件。自定义路径验证失败时，若托管版本验证通过，解析与下载都会使用托管版本，原路径设置不变。此更新不能解决所有 403，也不能替代访问权限。
 
 安装向导可选简体中文或英文，与应用内的十种语言设置相互独立。组件下载在 60 秒内未收到数据时超时，暂时性故障最多尝试 5 次。失败后可选择“仅重试失败项”，支持续传时会复用已验证的片段；主动取消不会创建续传记录。也可以按固定版本离线导入。FFmpeg 8.1.2 使用 [Gyan 的固定归档](https://github.com/GyanD/codexffmpeg/releases/tag/8.1.2)，与原包哈希一致。请保留 ZIP 原样导入。
 
@@ -73,6 +73,8 @@ IDM Ultra V3 Pro 是面向 Windows 10/11 x64 的 WPF 下载管理器。它可以
 受管版本、下载地址和 SHA-256 位于 `Resources/dependencies.json`；不要把远程 JSON 或来源不明的可执行文件加入清单。详细策略见 [依赖管理](docs/dependency-management.md)。
 
 ## 用户数据位置
+
+ytdlp-ui 与旧版共用同一个用户数据目录和单实例锁。路径中的 `IDM_UltraV3Pro` 是兼容标识，请勿手动改名。旧的固定任务栏图标若失效，请从开始菜单重新固定 `ytdlp-ui`。
 
 | 数据 | 路径 |
 |---|---|
@@ -93,22 +95,23 @@ IDM Ultra V3 Pro 是面向 Windows 10/11 x64 的 WPF 下载管理器。它可以
 ```powershell
 Set-Location "<project-root>"
 .\scripts\restore.ps1
-dotnet build .\IDM_UltraV3Pro.slnx -c Debug --no-restore
-& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Debug\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 179
-dotnet build .\IDM_UltraV3Pro.slnx -c Release --no-restore
-& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Release\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 179
+dotnet build .\ytdlp-ui.slnx -c Debug --no-restore
+& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Debug\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 214
+dotnet build .\ytdlp-ui.slnx -c Release --no-restore
+& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Release\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 214
 .\scripts\publish.ps1 -Runtime win-x64 -NoRestore
 .\scripts\build-installer.ps1 -SkipPublish
 ```
 
-本项目使用 Microsoft Testing Platform。不要把普通 `dotnet test` 返回“发现 0 项、退出码 5”的结果当成通过；发布验证必须运行上面的测试可执行文件并设置 `--minimum-expected-tests 179`，或使用等价的 `scripts\test.ps1` 入口。
+本项目使用 Microsoft Testing Platform。不要把普通 `dotnet test` 返回“发现 0 项、退出码 5”的结果当成通过；发布验证必须运行上面的测试可执行文件并设置 `--minimum-expected-tests 214`，或使用等价的 `scripts\test.ps1` 入口。
 
-发布目录是 `artifacts\publish\win-x64`，本地构建的候选版安装包输出到 `artifacts\installer\IDM_UltraV3Pro_Setup_3.1.0.exe`。发布是 `net10.0-windows`、`win-x64`、self-contained、single-file 主程序；WPF/运行时可能仍生成必要旁加载文件，因此安装器会复制完整发布目录，而不是只复制 EXE。
+发布目录是 `artifacts\publish\win-x64`，本地构建的安装包输出到 `artifacts\installer\ytdlp-ui-Setup-3.1.0.exe`。主程序为 `ytdlp-ui.exe`。发布是 `net10.0-windows`、`win-x64`、self-contained、single-file 主程序；WPF/运行时可能仍生成必要旁加载文件，因此安装器会复制完整发布目录，而不是只复制 EXE。
 
 更多信息：
 
 - [架构](docs/architecture.md)
 - [构建与发布](docs/build-and-release.md)
+- [3.1.0 人工验收清单](docs/manual-acceptance.md)
 - [故障排查](docs/troubleshooting.md)
 - [隐私说明](docs/privacy.md)
 - [安全策略](SECURITY.md)
@@ -116,12 +119,12 @@ dotnet build .\IDM_UltraV3Pro.slnx -c Release --no-restore
 
 ## 常见问题
 
-- YouTube 连接超时：3.1.0 RC1会把 Windows 为该链接选定的本机 HTTP 代理用于 yt-dlp 解析和下载。已有代理环境变量和排除规则优先，不修改系统设置。没有本机代理时按原配置运行。
+- YouTube 连接超时：3.1.0 会把 Windows 为该链接选定的本机 HTTP 代理用于 yt-dlp 解析和下载。已有代理环境变量和排除规则优先，不修改系统设置。没有本机代理时按原配置运行。
 - 能看到标题却收到 403：页面解析和媒体下载是两次不同的请求。请核对下载权限和依赖管理中的工具版本。403 不等于 Cookie 无效；429 表示请求过于频繁，请稍后再试。
 - “缺少依赖”：打开依赖管理，重试、修复或离线导入。离线时普通文件内置下载仍可用，媒体功能保持禁用。
 - Cookie 读取失败：先关闭浏览器后重试，或导出为可读 Cookie 文件；程序不会规避浏览器/Windows 的权限和解密机制。
 - 下载完成但文件不可见：历史记录会显示“文件不存在”，可查看任务日志中的 `after_move` 最终路径。
-- 诊断：打开日志窗口或导出诊断包。诊断包不含 Cookie、历史 URL、下载内容和用户路径设置。
+- 诊断：从日志窗口导出 ZIP。包内只含系统和工具状态、部分设置开关与计数，以及事件时间、级别和模块名。日志正文、异常详情、网址、用户路径和 Cookie 不会导出。
 
 ## 许可证
 
@@ -129,4 +132,4 @@ dotnet build .\IDM_UltraV3Pro.slnx -c Release --no-restore
 
 许可第 2 条排除 Anthropic 及条款定义的相关方。独立用户为自身非 Anthropic 目的使用自选工具不受该条限制，但这不授予 Anthropic 保留、训练或评估本项目内容的权利。再分发时须保留版权声明、许可声明及第 2 条限制，具体以 [LICENSE](LICENSE) 为准。
 
-已发布的 [v3.0.3-rc.1](https://github.com/fatesign34-hue/IDM-UltraV3Pro/releases/tag/v3.0.3-rc.1) 仍适用[该版本的 MIT 许可证](https://github.com/fatesign34-hue/IDM-UltraV3Pro/blob/v3.0.3-rc.1/LICENSE)。外部工具和构建依赖保留各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+已发布的 [v3.0.3-rc.1](https://github.com/fatesign34-hue/ytdlp-ui/releases/tag/v3.0.3-rc.1) 仍适用[该版本的 MIT 许可证](https://github.com/fatesign34-hue/ytdlp-ui/blob/v3.0.3-rc.1/LICENSE)。外部工具和构建依赖保留各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

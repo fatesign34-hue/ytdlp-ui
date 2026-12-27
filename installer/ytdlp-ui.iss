@@ -1,14 +1,15 @@
 #define MyAppId "{{2B03F5B3-65AE-4A39-A071-6649CF7D1358}"
-#define MyAppName "IDM Ultra V3 Pro"
+#define MyAppName "ytdlp-ui"
+#define LegacyName "IDM Ultra V3 Pro"
 #define MyAppVersion "3.1.0"
-#define MyAppPublisher "IDM Ultra V3 Pro contributors"
-#define MyAppExeName "IDM_UltraV3Pro.exe"
+#define MyAppPublisher "ytdlp-ui contributors"
+#define MyAppExeName "ytdlp-ui.exe"
 
 [Setup]
 AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} {#MyAppVersion} RC1
+AppVerName={#MyAppName} {#MyAppVersion}
 ShowLanguageDialog=yes
 AppPublisher={#MyAppPublisher}
 VersionInfoVersion={#MyAppVersion}.0
@@ -16,7 +17,7 @@ VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} installer
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
-DefaultDirName={localappdata}\Programs\IDM Ultra V3 Pro
+DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -28,10 +29,11 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 UsePreviousAppDir=yes
+UsePreviousGroup=no
 UsePreviousTasks=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=..\artifacts\installer
-OutputBaseFilename=IDM_UltraV3Pro_Setup_3.1.0
+OutputBaseFilename=ytdlp-ui-Setup-3.1.0
 SetupIconFile=..\Resources\IDM_UltraV3Pro.ico
 AppMutex=Local\IDM_UltraV3Pro_2B03F5B3-65AE-4A39-A071-6649CF7D1358
 MinVersion=10.0
@@ -69,9 +71,9 @@ Source: "..\artifacts\publish\win-x64\*"; DestDir: "{app}"; Excludes: "Logs\*,lo
 ; a user-selected install directory during an upgrade.
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Check: CanCreateMenuLink
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"; Check: CanCreateUninstallLink
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Check: CanCreateDesktopLink
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--bootstrap-dependencies"; Description: "{cm:SetupTools,{#MyAppName}}"; Flags: nowait postinstall skipifsilent unchecked
@@ -83,6 +85,7 @@ const
 var
   RemoveManagedData: Boolean;
   PreviousUninstaller: String;
+  PreviousIcon, PreviousGroup: String;
 
 function IsReparsePoint(const Path: String): Boolean;
 var
@@ -96,7 +99,7 @@ begin
   end;
 end;
 
-function IsOurUninstallLink(const Path: String): Boolean;
+function TargetsFile(const Path, Target: String): Boolean;
 var
   Shell, Link: Variant;
 begin
@@ -106,11 +109,34 @@ begin
   try
     Shell := CreateOleObject('WScript.Shell');
     Link := Shell.CreateShortcut(Path);
-    Result := SameText(Link.TargetPath, ExpandConstant('{uninstallexe}')) and
+    Result := SameText(Link.TargetPath, Target) and
               (Link.Arguments = '');
   except
-    Log('Cannot verify uninstall shortcut; leaving it untouched.');
+    Log('Cannot verify shortcut; leaving it untouched.');
   end;
+end;
+
+function IsOurUninstallLink(const Path: String): Boolean;
+begin
+  Result := TargetsFile(Path, ExpandConstant('{uninstallexe}'));
+end;
+
+function CanCreateAppLink(const Path: String): Boolean;
+begin
+  Result := not IsReparsePoint(ExtractFileDir(Path)) and not IsReparsePoint(Path) and
+            (not FileOrDirExists(Path) or TargetsFile(Path, ExpandConstant('{app}\{#MyAppExeName}')));
+  if not Result then
+    Log('Application shortcut name in use; preserving the existing entry.');
+end;
+
+function CanCreateMenuLink: Boolean;
+begin
+  Result := CanCreateAppLink(ExpandConstant('{group}\{#MyAppName}.lnk'));
+end;
+
+function CanCreateDesktopLink: Boolean;
+begin
+  Result := CanCreateAppLink(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'));
 end;
 
 function CanCreateUninstallLink: Boolean;
@@ -124,28 +150,88 @@ begin
     Log('Uninstall shortcut name in use; preserving the existing entry.');
 end;
 
+{ Only published 3.0.3, RC1 and the verified pre-rename test build are ours.
+  A custom build in the same directory is not safe to remove. }
+function KnownLegacyExe(const Path: String): Boolean;
+var
+  Digest: String;
+begin
+  Result := False;
+  if not SameText(RemoveQuotes(PreviousIcon), Path) or not FileExists(Path) or
+     IsReparsePoint(ExtractFileDir(Path)) or IsReparsePoint(Path) then
+    Exit;
+  try
+    Digest := GetSHA256OfFile(Path);
+    Result := SameText(Digest, '16A14810E953FD5A52F1DC2D459FF4E5A9D70CFBE9F10E9440761EFEF5C07B81') or
+              SameText(Digest, '8627D29651549AE4A8145D8F747168368B09E3638D314B40F1F44EEF2151EF1A') or
+              SameText(Digest, '9B6D53CA634E4898229E0F3F110DE82F43793C0DA9ACA10E9F53B45C9EE14EDF');
+  except
+    Log('Cannot verify the legacy executable; preserving it.');
+  end;
+end;
+
+procedure RetireShortcut(const Obsolete, Target: String);
+begin
+  if TargetsFile(Obsolete, Target) then
+    if not DeleteFile(Obsolete) then
+      Log('Could not retire an obsolete shortcut.');
+end;
+
+procedure UpgradeLegacyName(const Selected: String);
+var
+  LegacyExe, LegacyGroup, LegacyMenu, LegacyDesktop, NewExe: String;
+begin
+  LegacyExe := ExpandConstant('{app}\IDM_UltraV3Pro.exe');
+  NewExe := ExpandConstant('{app}\{#MyAppExeName}');
+  if not SameText(PreviousGroup, '{#LegacyName}') or not FileExists(NewExe) or
+     not TargetsFile(ExpandConstant('{group}\{#MyAppName}.lnk'), NewExe) or
+     not KnownLegacyExe(LegacyExe) then
+    Exit;
+
+  LegacyGroup := ExpandConstant('{userprograms}\{#LegacyName}\');
+  LegacyMenu := LegacyGroup + '{#LegacyName}.lnk';
+  LegacyDesktop := ExpandConstant('{autodesktop}\{#LegacyName}.lnk');
+  RetireShortcut(LegacyMenu, LegacyExe);
+  if TargetsFile(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'), NewExe) or
+     not WizardIsTaskSelected('desktopicon') then
+    RetireShortcut(LegacyDesktop, LegacyExe);
+  if IsOurUninstallLink(Selected) then
+  begin
+    RetireShortcut(LegacyGroup + 'Uninstall {#LegacyName}.lnk', ExpandConstant('{uninstallexe}'));
+    RetireShortcut(LegacyGroup + '卸载 {#LegacyName}.lnk', ExpandConstant('{uninstallexe}'));
+  end;
+  { An old shortcut may carry custom arguments. Keep its target if unsure. }
+  if not FileOrDirExists(LegacyMenu) and not FileOrDirExists(LegacyDesktop) and
+     KnownLegacyExe(LegacyExe) then
+    if not DeleteFile(LegacyExe) then
+      Log('The verified legacy executable is still in use.');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Selected, Obsolete: String;
 begin
   if CurStep = ssInstall then
+  begin
     RegQueryStringValue(HKCU, UninstallRegistryKey, 'UninstallString', PreviousUninstaller);
+    RegQueryStringValue(HKCU, UninstallRegistryKey, 'DisplayIcon', PreviousIcon);
+    RegQueryStringValue(HKCU, UninstallRegistryKey, 'Inno Setup: Icon Group', PreviousGroup);
+  end;
   if CurStep <> ssPostInstall then
     Exit;
 
-  { 3.0.3 used a Chinese name even for English installs. Only retire a
-    duplicate for this same installation after its replacement exists. }
+  { Require an in-place upgrade of this installation before retiring any link. }
   if not SameText(RemoveQuotes(PreviousUninstaller), ExpandConstant('{uninstallexe}')) then
     Exit;
   Selected := ExpandConstant('{group}\{cm:UninstallProgram,{#MyAppName}}.lnk');
+  UpgradeLegacyName(Selected);
   if ActiveLanguage = 'english' then
     Obsolete := ExpandConstant('{group}\卸载 {#MyAppName}.lnk')
   else
     Obsolete := ExpandConstant('{group}\Uninstall {#MyAppName}.lnk');
   if not SameText(Selected, Obsolete) and IsOurUninstallLink(Selected) and
      IsOurUninstallLink(Obsolete) then
-    if not DeleteFile(Obsolete) then
-      Log('Could not retire duplicate uninstall shortcut.');
+    RetireShortcut(Obsolete, ExpandConstant('{uninstallexe}'));
 end;
 
 function NextVersionPart(var Version: String): Integer;

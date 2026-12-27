@@ -34,7 +34,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         SetBinding(TitleProperty, new LocExtension("Downloads")
         {
-            StringFormat = $"IDM Ultra V3 Pro {ApplicationVersion.Display}  ·  {{0}}"
+            StringFormat = $"{ApplicationVersion.Name} {ApplicationVersion.Display}  ·  {{0}}"
         });
         DataContext = _viewModel = model;
         _viewModel.ShowMediaSelection = selection => new MediaSelectionWindow(selection) { Owner = this }.ShowDialog() == true;

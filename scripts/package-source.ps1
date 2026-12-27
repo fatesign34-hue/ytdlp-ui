@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $outputDirectory = Join-Path $projectRoot 'artifacts\source'
-$packagePath = Join-Path $outputDirectory "IDM_UltraV3Pro-$Version-source.zip"
+$packagePath = Join-Path $outputDirectory "ytdlp-ui-$Version-source.zip"
 $excludedDirectories = @(
     '.git',
     '.vs',
@@ -73,9 +73,9 @@ $files = foreach ($relative in $orderedPaths) {
         }
     }
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing source: $relative" }
-    [pscustomobject]@{ Path = $path; Entry = 'IDM_UltraV3Pro/' + ($segments -join '/') }
+    [pscustomobject]@{ Path = $path; Entry = 'ytdlp-ui/' + ($segments -join '/') }
 }
-if (!$seen.Contains('IDM_UltraV3Pro.csproj') -or !$seen.Contains('Resources/dependencies.json')) {
+if (!$seen.Contains('ytdlp-ui.csproj') -or !$seen.Contains('ytdlp-ui.slnx') -or !$seen.Contains('Resources/dependencies.json')) {
     throw 'Required source inputs are missing.'
 }
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null

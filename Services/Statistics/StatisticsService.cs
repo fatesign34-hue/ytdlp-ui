@@ -207,21 +207,36 @@ public sealed class StatisticsService : IStatisticsService
     private static DownloadStatistics Normalize(DownloadStatistics statistics)
     {
         statistics.RecordedTaskIds ??= new HashSet<Guid>();
-        statistics.Daily = new Dictionary<string, DownloadStatisticsBucket>(
-            statistics.Daily ?? new Dictionary<string, DownloadStatisticsBucket>(),
-            StringComparer.Ordinal);
-        statistics.BySite = new Dictionary<string, long>(
-            statistics.BySite ?? new Dictionary<string, long>(),
-            StringComparer.OrdinalIgnoreCase);
-        statistics.ByEngine = new Dictionary<string, long>(
-            statistics.ByEngine ?? new Dictionary<string, long>(),
-            StringComparer.OrdinalIgnoreCase);
-        statistics.ByFormat = new Dictionary<string, long>(
-            statistics.ByFormat ?? new Dictionary<string, long>(),
-            StringComparer.OrdinalIgnoreCase);
+        statistics.Daily = (statistics.Daily ?? new Dictionary<string, DownloadStatisticsBucket>())
+            .Where(pair => pair.Value is not null)
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        statistics.BySite = MergeCounters(statistics.BySite);
+        statistics.ByEngine = MergeCounters(statistics.ByEngine);
+        statistics.ByFormat = MergeCounters(statistics.ByFormat);
         statistics.TotalDownloadedBytes = Math.Max(0, statistics.TotalDownloadedBytes);
-        statistics.TotalSuccessfulDurationSeconds = Math.Max(0, statistics.TotalSuccessfulDurationSeconds);
+        double duration = statistics.TotalSuccessfulDurationSeconds;
+        if (!double.IsFinite(duration) || duration < 0 || duration >= TimeSpan.MaxValue.TotalSeconds)
+        {
+            statistics.TotalSuccessfulDurationSeconds = 0;
+        }
+
         return statistics;
+    }
+
+    // JSON keys are case-sensitive. Preserve counts that belong to the same display bucket.
+    private static Dictionary<string, long> MergeCounters(Dictionary<string, long>? source)
+    {
+        Dictionary<string, long> merged = new(StringComparer.OrdinalIgnoreCase);
+        if (source is not null)
+        {
+            foreach ((string key, long count) in source)
+            {
+                long current = merged.GetValueOrDefault(key);
+                merged[key] = current + Math.Clamp(count, 0, long.MaxValue - current);
+            }
+        }
+
+        return merged;
     }
 
     private static DownloadStatistics Clone(DownloadStatistics source) => new()
@@ -294,7 +309,8 @@ public sealed class StatisticsService : IStatisticsService
     private static void Increment(IDictionary<string, long> dictionary, string key)
     {
         key = string.IsNullOrWhiteSpace(key) ? "unknown" : key;
-        dictionary[key] = dictionary.TryGetValue(key, out long count) ? count + 1 : 1;
+        dictionary.TryGetValue(key, out long count);
+        dictionary[key] = count == long.MaxValue ? count : count + 1;
     }
 
     private static string GetSite(string url) =>

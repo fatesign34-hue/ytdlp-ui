@@ -60,7 +60,7 @@ public partial class LogWindow : Window
         {
             Title = UiText.Get("ExportLog"),
             Filter = "ZIP (*.zip)|*.zip",
-            FileName = $"IDM_UltraV3Pro-Diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip"
+            FileName = $"{ApplicationVersion.Name}-Diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip"
         };
         if (dialog.ShowDialog(this) != true)
         {

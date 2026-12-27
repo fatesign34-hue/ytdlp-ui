@@ -65,7 +65,7 @@ public sealed class DownloadCenterTests
         {
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
             {
-                Source = new Uri($"/IDM_UltraV3Pro;component/Resources/{name}.xaml", UriKind.Relative)
+                Source = new Uri($"/ytdlp-ui;component/Resources/{name}.xaml", UriKind.Relative)
             });
         }
         var trace = PresentationTraceSources.DataBindingSource;
@@ -381,6 +381,7 @@ public sealed class DownloadCenterTests
             Assert.AreEqual(strings["Status"], grid.Columns[1].Header);
             Assert.AreEqual(strings["QueuePaused"], ((MainWindowViewModel)main.DataContext).StatusMessage);
             Assert.IsTrue(main.Title.EndsWith(strings["Downloads"], StringComparison.Ordinal));
+            StringAssert.StartsWith(main.Title, "ytdlp-ui 3.1.0");
             Assert.IsTrue(Children<Button>(main).Any(b => Equals(b.Content, strings["Quick"])));
             Assert.IsTrue(Children<TextBlock>(grid).Any(t => t.Text == strings["Downloading"]));
             Assert.AreSame(first, grid.SelectedItem);
@@ -480,6 +481,7 @@ public sealed class DownloadCenterTests
         Task.Run(() => model.CheckFolderAsync(task.SaveFolder, default)).GetAwaiter().GetResult();
         var picker = new MediaSelectionWindow(model);
         ShowOffscreen(picker);
+        Assert.AreEqual($"{UiText.Get("PickerTitle")}  ·  ytdlp-ui", picker.Title);
         var grid = (DataGrid)picker.FindName("FormatGrid");
         PumpUntil(picker, () => !model.Checking);
         Assert.AreEqual(2, grid.Items.Count);

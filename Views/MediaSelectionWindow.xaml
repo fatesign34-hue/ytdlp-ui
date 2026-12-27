@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:i="clr-namespace:IDM_UltraV3Pro.Infrastructure"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="{i:Loc PickerTitle}" Width="1060" Height="760" MinWidth="850" MinHeight="450"
+        Width="1060" Height="760" MinWidth="850" MinHeight="450"
         i:WindowWorkArea.Enabled="True"
         WindowStartupLocation="CenterOwner" UseLayoutRounding="True" FontSize="13"
         Background="{DynamicResource CanvasBrush}" Foreground="{DynamicResource TextBrush}">

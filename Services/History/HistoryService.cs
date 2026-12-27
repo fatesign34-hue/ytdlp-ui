@@ -211,7 +211,7 @@ public sealed class HistoryService : IHistoryService
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             return new HistoryDocument
             {
-                Items = legacy?.Select(MapLegacy).ToList() ?? new List<DownloadHistoryItem>()
+                Items = legacy?.OfType<LegacyHistoryItem>().Select(MapLegacy).ToList() ?? new List<DownloadHistoryItem>()
             };
         }
         catch (JsonException)
@@ -278,9 +278,12 @@ public sealed class HistoryService : IHistoryService
     private static HistoryDocument Normalize(HistoryDocument document)
     {
         document.Items ??= new List<DownloadHistoryItem>();
+        // JSON may contain null entries even when the model uses non-nullable types.
+        document.Items.RemoveAll(item => item is null);
         foreach (DownloadHistoryItem item in document.Items)
         {
             item.OutputFiles ??= new List<string>();
+            item.OutputFiles.RemoveAll(string.IsNullOrWhiteSpace);
             item.Url ??= string.Empty;
             item.Title ??= string.Empty;
             item.FilePath ??= string.Empty;

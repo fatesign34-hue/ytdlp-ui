@@ -4,6 +4,8 @@ namespace IDM_UltraV3Pro.Infrastructure;
 
 internal static class ApplicationVersion
 {
+    public static string Name { get; } = typeof(ApplicationVersion).Assembly.GetName().Name!;
+
     public static string Product { get; } = GetProductVersion();
 
     public static string Display { get; } = typeof(ApplicationVersion).Assembly

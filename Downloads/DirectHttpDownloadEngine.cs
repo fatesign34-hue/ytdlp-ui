@@ -28,8 +28,8 @@ public sealed class DirectHttpDownloadEngine : IDownloadEngine, IDisposable
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
-        _client.DefaultRequestHeaders.UserAgent.ParseAdd(
-            $"IDM-UltraV3Pro/{ApplicationVersion.Product}");
+        _client.DefaultRequestHeaders.UserAgent.Add(
+            new ProductInfoHeaderValue(ApplicationVersion.Name, ApplicationVersion.Product));
     }
 
     public DownloadEngineType EngineType => DownloadEngineType.DirectHttp;

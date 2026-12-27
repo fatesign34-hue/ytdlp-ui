@@ -1,5 +1,5 @@
 <Solution>
-  <Project Path="IDM_UltraV3Pro.csproj" />
+  <Project Path="ytdlp-ui.csproj" />
   <Folder Name="/tests/">
     <Project Path="tests/IDM_UltraV3Pro.FakeTool/IDM_UltraV3Pro.FakeTool.csproj" />
     <Project Path="tests/IDM_UltraV3Pro.Tests/IDM_UltraV3Pro.Tests.csproj" />

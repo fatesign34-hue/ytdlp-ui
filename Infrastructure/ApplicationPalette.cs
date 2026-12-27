@@ -17,7 +17,7 @@ internal static class ApplicationPalette
 
         dictionaries[0] = new ResourceDictionary
         {
-            Source = new Uri("/IDM_UltraV3Pro;component/Resources/" + name, UriKind.Relative)
+            Source = new Uri($"/{ApplicationVersion.Name};component/Resources/{name}", UriKind.Relative)
         };
     }
 

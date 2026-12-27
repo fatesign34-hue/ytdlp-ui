@@ -15,6 +15,10 @@ public partial class MediaSelectionWindow : Window
     internal MediaSelectionWindow(MediaSelectionViewModel model)
     {
         InitializeComponent();
+        SetBinding(TitleProperty, new LocExtension("PickerTitle")
+        {
+            StringFormat = $"{{0}}  ·  {ApplicationVersion.Name}"
+        });
         DataContext = _model = model;
         NameBox.Text = model.NameInput;
         NameBox.TextChanged += NameChanged;

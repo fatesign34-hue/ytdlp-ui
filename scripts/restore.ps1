@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$solution = Join-Path $projectRoot 'IDM_UltraV3Pro.slnx'
+$solution = Join-Path $projectRoot 'ytdlp-ui.slnx'
 $nugetConfig = Join-Path $projectRoot 'NuGet.config'
 
 & dotnet restore $solution --configfile $nugetConfig --locked-mode

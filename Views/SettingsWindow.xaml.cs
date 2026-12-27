@@ -591,7 +591,7 @@ public partial class SettingsWindow : Window
         SaveFileDialog dialog = new()
         {
             Filter = "JSON (*.json)|*.json",
-            FileName = "IDM_UltraV3Pro-settings.json"
+            FileName = $"{ApplicationVersion.Name}-settings.json"
         };
 
         if (dialog.ShowDialog(this) == true)

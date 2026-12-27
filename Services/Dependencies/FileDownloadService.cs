@@ -44,7 +44,7 @@ public sealed class FileDownloadService : IFileDownloadService, IDisposable
             Timeout = Timeout.InfiniteTimeSpan
         };
         _httpClient.DefaultRequestHeaders.UserAgent.Add(
-            new ProductInfoHeaderValue("IDM-Ultra-V3-Pro", ApplicationVersion.Product));
+            new ProductInfoHeaderValue(ApplicationVersion.Name, ApplicationVersion.Product));
     }
 
     public Task<FileDownloadResult> DownloadAsync(
@@ -337,7 +337,19 @@ public sealed class FileDownloadService : IFileDownloadService, IDisposable
         {
             // Measure network silence, not the duration of a healthy large transfer.
             idle.CancelAfter(_idleTimeout);
-            int read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            int read;
+            try
+            {
+                read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException error) when (error.GetType() == typeof(IOException) && error.InnerException is null)
+            {
+                // SslStream can report a truncated TLS frame as a bare IOException. Only a body
+                // read may use the interrupted-response path; local writes must not be retried.
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new EndOfStreamException("The dependency response stream was interrupted.", error);
+            }
+
             idle.CancelAfter(Timeout.InfiniteTimeSpan);
             if (read == 0)
             {

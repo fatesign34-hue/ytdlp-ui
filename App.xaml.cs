@@ -22,15 +22,12 @@ public partial class App : Application
 
         try
         {
-            Services = await ApplicationServices.CreateAsync().ConfigureAwait(true);
-            UiText.Current.Apply(Services.Settings.Current.UiLanguage);
-            RegisterGlobalExceptionHandlers();
-
+            // A second process must not initialize storage or clean up another session's files.
             _singleInstance = SingleInstanceGuard.Acquire();
             if (!_singleInstance.IsPrimaryInstance)
             {
                 MessageBox.Show(
-                    "IDM Ultra V3 Pro 已在运行。请切换到现有窗口。",
+                    $"{ApplicationVersion.Name} 已在运行。请切换到现有窗口。",
                     "应用已运行",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
@@ -38,6 +35,9 @@ public partial class App : Application
                 return;
             }
 
+            Services = await ApplicationServices.CreateAsync().ConfigureAwait(true);
+            UiText.Current.Apply(Services.Settings.Current.UiLanguage);
+            RegisterGlobalExceptionHandlers();
             Services.Logging.Information("Startup", "Application services initialized.");
             ApplicationPalette.Apply(this, Services.Settings.Current.Appearance);
             Services.Settings.SettingsChanged += OnSettingsChanged;
@@ -54,7 +54,7 @@ public partial class App : Application
             WriteStartupCrashLog(exception);
             MessageBox.Show(
                 $"应用启动失败。请查看日志后重试。\n\n{exception.Message}",
-                "IDM Ultra V3 Pro",
+                ApplicationVersion.Name,
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Shutdown(1);

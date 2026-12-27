@@ -14,7 +14,7 @@ Preset selection, filtering, recommendations and filename checks are local. They
 contact a translation or recommendation service. Retrying a preview sends a new metadata
 request; opening cookie settings does not enable authentication or start a download.
 
-IDM Ultra V3 Pro is a local desktop application. It does not implement analytics, advertising, a cloud account or application telemetry.
+ytdlp-ui is a local desktop application. It does not implement analytics, advertising, a cloud account or application telemetry.
 
 ## Data processed locally
 
@@ -38,7 +38,7 @@ The application does not display or log Cookie values and does not attempt to by
 
 ## Logs and diagnostics
 
-The redactor removes Cookie arguments, Authorization values, common token/session assignments, URL credentials, query strings and fragments. Logs roll and expire according to the application's retention settings. Diagnostic export excludes settings files, history, downloads, Cookie data and private paths; it includes only redacted logs and coarse system/dependency state.
+The redactor removes Cookie arguments, Authorization values, common token/session assignments, URL credentials, query strings and fragments. Logs roll and expire according to the application's retention settings. Local messages can still contain titles, URL paths and local file paths. Diagnostic ZIPs include coarse system and dependency state, selected non-sensitive settings and event metadata (time, severity and a known component name, or Other). They omit free-form messages, exception details, settings files, history, downloads, Cookie data and private paths.
 
 ## Network connections
 

@@ -29,19 +29,19 @@ jobs:
 
       - name: Restore locked dependencies
         shell: pwsh
-        run: dotnet restore .\IDM_UltraV3Pro.slnx --configfile .\NuGet.config --locked-mode
+        run: dotnet restore .\ytdlp-ui.slnx --configfile .\NuGet.config --locked-mode
 
       - name: Verify formatting
         shell: pwsh
-        run: dotnet format .\IDM_UltraV3Pro.slnx --verify-no-changes --no-restore
+        run: dotnet format .\ytdlp-ui.slnx --verify-no-changes --no-restore
 
       - name: Build Release
         shell: pwsh
-        run: dotnet build .\IDM_UltraV3Pro.slnx -c Release --no-restore
+        run: dotnet build .\ytdlp-ui.slnx -c Release --no-restore
 
       - name: Test Release
         shell: pwsh
-        run: .\scripts\test.ps1 -Configuration Release -MinimumExpectedTests 179 -NoBuild -NoRestore
+        run: .\scripts\test.ps1 -Configuration Release -MinimumExpectedTests 214 -NoBuild -NoRestore
 
       - name: Publish win-x64
         shell: pwsh
@@ -69,7 +69,7 @@ jobs:
       - name: Upload published application
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: IDM_UltraV3Pro-win-x64
+          name: ytdlp-ui-win-x64
           path: artifacts/publish/win-x64/**
           if-no-files-found: error
 
@@ -77,7 +77,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: IDM_UltraV3Pro-test-results
+          name: ytdlp-ui-test-results
           path: artifacts/test-results/Release/**
           if-no-files-found: warn
 
@@ -85,6 +85,6 @@ jobs:
         if: steps.inno.outputs.available == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: IDM_UltraV3Pro-installer
-          path: artifacts/installer/IDM_UltraV3Pro_Setup_3.1.0.exe
+          name: ytdlp-ui-installer
+          path: artifacts/installer/ytdlp-ui-Setup-3.1.0.exe
           if-no-files-found: error

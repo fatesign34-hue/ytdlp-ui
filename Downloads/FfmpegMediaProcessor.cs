@@ -24,6 +24,7 @@ public sealed class FfmpegMediaProcessor : IMediaProcessor
 
     public async Task<MediaProbeResult> ProbeAsync(string inputPath, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         string input = RequireInput(inputPath);
         DependencyResolutionResult ffprobe = await RequireDependencyAsync("ffprobe", cancellationToken)
             .ConfigureAwait(false);
@@ -45,6 +46,12 @@ public sealed class FfmpegMediaProcessor : IMediaProcessor
                 MaximumCapturedCharacters = 4 * 1024 * 1024
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        // ProcessRunner returns cancellation as a result, including before Process.Start.
+        if (result.WasCancelled || cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
 
         if (!result.IsSuccess)
         {
@@ -119,6 +126,11 @@ public sealed class FfmpegMediaProcessor : IMediaProcessor
         IProgress<DownloadProgress>? progress,
         CancellationToken cancellationToken)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new MediaProcessResult(false, null, "cancelled", "操作已取消。", true);
+        }
+
         string[] inputs;
         string outputPath;
         try
@@ -292,23 +304,21 @@ public sealed class FfmpegMediaProcessor : IMediaProcessor
         TimeSpan? duration = null;
         long? size = null;
         string? formatName = null;
-        if (root.TryGetProperty("format", out JsonElement format))
+        if (root.TryGetProperty("format", out JsonElement format) && format.ValueKind == JsonValueKind.Object)
         {
-            if (format.TryGetProperty("duration", out JsonElement durationElement)
-                && double.TryParse(durationElement.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds))
+            if (double.TryParse(GetString(format, "duration"), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
+                && seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds)
             {
                 duration = TimeSpan.FromSeconds(seconds);
             }
 
-            if (format.TryGetProperty("size", out JsonElement sizeElement)
-                && long.TryParse(sizeElement.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsedSize))
+            if (long.TryParse(GetString(format, "size"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsedSize)
+                && parsedSize >= 0)
             {
                 size = parsedSize;
             }
 
-            formatName = format.TryGetProperty("format_name", out JsonElement nameElement)
-                ? nameElement.GetString()
-                : null;
+            formatName = GetString(format, "format_name");
         }
 
         List<MediaStreamInfo> streams = new();
@@ -317,9 +327,14 @@ public sealed class FfmpegMediaProcessor : IMediaProcessor
         {
             foreach (JsonElement stream in streamElements.EnumerateArray())
             {
+                if (stream.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
                 string? language = stream.TryGetProperty("tags", out JsonElement tags)
-                    && tags.TryGetProperty("language", out JsonElement languageElement)
-                    ? languageElement.GetString()
+                    && tags.ValueKind == JsonValueKind.Object
+                    ? GetString(tags, "language")
                     : null;
                 streams.Add(new MediaStreamInfo(
                     GetInt(stream, "index") ?? -1,
@@ -341,13 +356,14 @@ public sealed class FfmpegMediaProcessor : IMediaProcessor
             : null;
 
     private static int? GetInt(JsonElement element, string name) =>
-        element.TryGetProperty(name, out JsonElement value) && value.TryGetInt32(out int result) ? result : null;
+        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number
+        && value.TryGetInt32(out int result) ? result : null;
 
     private static string LastLine(string value) => SensitiveDataRedactor.Redact(
         value.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .LastOrDefault() ?? "未知错误");
 
-    private static void TryDeleteTemporary(string path)
+    private void TryDeleteTemporary(string path)
     {
         try
         {
@@ -356,11 +372,9 @@ public sealed class FfmpegMediaProcessor : IMediaProcessor
                 File.Delete(path);
             }
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            _logging.Warning("FFmpeg", $"Unable to remove temporary output ({exception.GetType().Name}).");
         }
     }
 }

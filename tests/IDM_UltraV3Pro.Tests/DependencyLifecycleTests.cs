@@ -1,9 +1,12 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text.Json;
 using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Models.Dependencies;
 using IDM_UltraV3Pro.Services.Dependencies;
+using IDM_UltraV3Pro.Services.Diagnostics;
 using IDM_UltraV3Pro.ViewModels;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -12,6 +15,88 @@ namespace IDM_UltraV3Pro.Tests;
 [TestClass]
 public sealed class DependencyLifecycleTests
 {
+    [TestMethod]
+    public async Task DiagnosticsExportsAReadableZipWithoutFreeTextOrPaths()
+    {
+        using var f = new Fixture();
+        await using var log = new TestLoggingService();
+        log.Warning("FFmpeg", @"https://example.invalid/PRIVATE_TITLE C:\PRIVATE_DIR\item.mp4",
+            new IOException("PRIVATE_DETAIL"));
+        log.Error("PRIVATE_CATEGORY", "PRIVATE_MESSAGE");
+        string target = Path.Combine(f.Paths.UserRootDirectory, "diagnostics.zip");
+        await Diagnostics(f, log).ExportAsync(target);
+
+        using var zip = ZipFile.OpenRead(target);
+        CollectionAssert.AreEquivalent(new[] { "diagnostics.json", "privacy-note.txt", "recent-log.json" },
+            zip.Entries.Select(e => e.FullName).ToArray());
+        foreach (var entry in zip.Entries)
+        {
+            using var reader = new StreamReader(entry.Open());
+            string content = await reader.ReadToEndAsync();
+            Assert.IsFalse(content.Contains("PRIVATE_", StringComparison.Ordinal));
+            Assert.IsFalse(content.Contains("example.invalid", StringComparison.Ordinal));
+            Assert.IsFalse(content.Contains(Path.GetFileName(f.Paths.UserRootDirectory), StringComparison.Ordinal));
+        }
+
+        using var reportStream = zip.GetEntry("diagnostics.json")!.Open();
+        using var report = JsonDocument.Parse(reportStream);
+        Assert.AreEqual("ytdlp-ui", report.RootElement.GetProperty("application").GetProperty("name").GetString());
+        Assert.AreEqual(typeof(ApplicationDiagnosticService).Assembly.GetName().Version?.ToString(),
+            report.RootElement.GetProperty("application").GetProperty("version").GetString());
+        Assert.AreEqual(7, report.RootElement.GetProperty("settings").GetProperty("maxConcurrentDownloads").GetInt32());
+        Assert.AreEqual(2, report.RootElement.GetProperty("dependencies").GetArrayLength());
+        Assert.IsFalse(report.RootElement.GetProperty("dependencies")[0].TryGetProperty("message", out _));
+        using var logStream = zip.GetEntry("recent-log.json")!.Open();
+        using var events = JsonDocument.Parse(logStream);
+        Assert.AreEqual(2, events.RootElement.GetArrayLength());
+        Assert.AreEqual("Warning", events.RootElement[0].GetProperty("level").GetString());
+        Assert.AreEqual("FFmpeg", events.RootElement[0].GetProperty("Category").GetString());
+        Assert.AreEqual("Other", events.RootElement[1].GetProperty("Category").GetString());
+        Assert.IsFalse(events.RootElement[0].TryGetProperty("message", out _));
+        Assert.AreEqual(0, f.Transfers);
+        Assert.IsEmpty(Directory.GetFiles(f.Paths.UserRootDirectory, "*.partial"));
+    }
+
+    [TestMethod]
+    public async Task DiagnosticsReplacesExistingTargetOnlyAfterTheArchiveIsClosed()
+    {
+        using var f = new Fixture();
+        await using var log = new TestLoggingService();
+        string target = Path.Combine(f.Paths.UserRootDirectory, "previous.zip");
+        File.Copy(f.Package, target);
+        await Diagnostics(f, log).ExportAsync(target);
+        using var zip = ZipFile.OpenRead(target);
+        Assert.IsNotNull(zip.GetEntry("diagnostics.json"));
+        Assert.IsEmpty(Directory.GetFiles(f.Paths.UserRootDirectory, "*.partial"));
+    }
+
+    [TestMethod]
+    public async Task DiagnosticsCancellationAndLockedTargetPreserveExistingFileAndRemovePartial()
+    {
+        using var f = new Fixture();
+        await using var log = new TestLoggingService();
+        var diagnostics = Diagnostics(f, log);
+        string target = Path.Combine(f.Paths.UserRootDirectory, "previous.zip");
+        File.Copy(f.Package, target);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => diagnostics.ExportAsync(target, new CancellationToken(true)));
+        CollectionAssert.AreEqual(File.ReadAllBytes(f.Package), File.ReadAllBytes(target));
+        using (File.OpenRead(target))
+        {
+            // Windows rejects replacing a target opened without FileShare.Delete (ERROR_ACCESS_DENIED).
+            var locked = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => diagnostics.ExportAsync(target));
+            Assert.AreEqual(unchecked((int)0x80070005), locked.HResult);
+        }
+        CollectionAssert.AreEqual(File.ReadAllBytes(f.Package), File.ReadAllBytes(target));
+        Assert.IsEmpty(Directory.GetFiles(f.Paths.UserRootDirectory, "*.partial"));
+        await diagnostics.ExportAsync(target);
+        using var zip = ZipFile.OpenRead(target);
+        Assert.IsNotNull(zip.GetEntry("diagnostics.json"));
+    }
+
+    private static ApplicationDiagnosticService Diagnostics(Fixture f, TestLoggingService log) =>
+        new(f.Paths, new TestSettingsService(new AppSettings { DownloadPath = f.Paths.DefaultDownloadDirectory, MaxConcurrentDownloads = 7 }),
+            f.Service, log);
+
     [TestMethod]
     public async Task ExceptionAfterActivationRestoresBothExistingSlots()
     {

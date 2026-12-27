@@ -39,6 +39,7 @@ public sealed class DownloadTask : INotifyPropertyChanged, IDisposable
     private DownloadStatus _status = DownloadStatus.Created;
     private bool _supportsPause;
     private bool _skipMetadataPreflightOnNextRun;
+    private Guid _lastReportedAttempt;
     private bool _disposed;
 
     public DownloadTask()
@@ -51,6 +52,21 @@ public sealed class DownloadTask : INotifyPropertyChanged, IDisposable
 
     // Keep first attempts compatible with existing statistics. A resume is not a retry.
     internal Guid AttemptId { get; private set; }
+
+    internal bool TryMarkTerminalReported()
+    {
+        lock (_stateSync)
+        {
+            if (Status is not (DownloadStatus.Completed or DownloadStatus.Failed or DownloadStatus.Cancelled)
+                || _lastReportedAttempt == AttemptId)
+            {
+                return false;
+            }
+
+            _lastReportedAttempt = AttemptId;
+            return true;
+        }
+    }
 
     internal DownloadAttempt CaptureAttempt()
     {
@@ -324,6 +340,11 @@ public sealed class DownloadTask : INotifyPropertyChanged, IDisposable
         lock (_stateSync)
         {
             DownloadTaskStateMachine.EnsureTransition(Status, next);
+            if (next is DownloadStatus.Completed or DownloadStatus.Failed or DownloadStatus.Cancelled)
+            {
+                EstimatedTimeRemaining = null;
+            }
+
             if (next == DownloadStatus.Downloading && StartedAt is null)
             {
                 StartedAt = DateTimeOffset.Now;

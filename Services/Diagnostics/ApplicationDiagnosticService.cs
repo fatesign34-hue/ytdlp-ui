@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Logging;
 using IDM_UltraV3Pro.Models.Dependencies;
 using IDM_UltraV3Pro.Services.Dependencies;
@@ -41,6 +42,7 @@ public sealed class ApplicationDiagnosticService : IApplicationDiagnosticService
 
         Directory.CreateDirectory(destinationDirectory);
         string temporary = destination + $".{Guid.NewGuid():N}.partial";
+        bool ownsTemporary = false;
         try
         {
             IReadOnlyList<DependencyStatus> statuses = await _dependencies.CheckAllAsync(cancellationToken)
@@ -50,7 +52,7 @@ public sealed class ApplicationDiagnosticService : IApplicationDiagnosticService
                 generatedAt = DateTimeOffset.Now,
                 application = new
                 {
-                    name = "IDM Ultra V3 Pro",
+                    name = ApplicationVersion.Name,
                     version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(),
                     framework = RuntimeInformation.FrameworkDescription,
                     operatingSystem = RuntimeInformation.OSDescription,
@@ -79,54 +81,72 @@ public sealed class ApplicationDiagnosticService : IApplicationDiagnosticService
                     currentVersion = status.CurrentVersion?.ToString(),
                     targetVersion = status.TargetVersion.ToString(),
                     source = status.ResolutionSource.ToString(),
-                    authenticode = status.Validation?.AuthenticodeStatus.ToString(),
-                    message = SensitiveDataRedactor.Redact(status.Message ?? status.Validation?.ErrorMessage)
+                    authenticode = status.Validation?.AuthenticodeStatus.ToString()
                 })
             };
 
-            await using FileStream output = new(
+            await using (FileStream output = new(
                 temporary,
                 FileMode.CreateNew,
                 FileAccess.Write,
                 FileShare.None,
                 81920,
-                FileOptions.Asynchronous | FileOptions.WriteThrough);
-            using (ZipArchive archive = new(output, ZipArchiveMode.Create, leaveOpen: true))
+                FileOptions.Asynchronous | FileOptions.WriteThrough))
             {
-                await WriteJsonEntryAsync(archive, "diagnostics.json", report, cancellationToken).ConfigureAwait(false);
-                await WriteJsonEntryAsync(
-                    archive,
-                    "recent-log.json",
-                    _logging.GetRecentEntries().Select(entry => new
-                    {
-                        entry.Timestamp,
-                        level = entry.Level.ToString(),
-                        entry.Category,
-                        message = SensitiveDataRedactor.Redact(entry.Message),
-                        entry.ExceptionType
-                    }),
-                    cancellationToken).ConfigureAwait(false);
-                await WriteTextEntryAsync(
-                    archive,
-                    "privacy-note.txt",
-                    "This package intentionally excludes settings files, cookie data, URLs, history, download paths, downloads and tokens.",
-                    cancellationToken).ConfigureAwait(false);
+                ownsTemporary = true;
+                using (ZipArchive archive = new(output, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    await WriteJsonEntryAsync(archive, "diagnostics.json", report, cancellationToken).ConfigureAwait(false);
+                    // Local messages and exception details can include URLs, titles and paths even after redaction.
+                    await WriteJsonEntryAsync(
+                        archive,
+                        "recent-log.json",
+                        _logging.GetRecentEntries().Select(entry => new
+                        {
+                            entry.Timestamp,
+                            level = entry.Level.ToString(),
+                            Category = ExportCategory(entry.Category)
+                        }),
+                        cancellationToken).ConfigureAwait(false);
+                    await WriteTextEntryAsync(
+                        archive,
+                        "privacy-note.txt",
+                        "Only system and dependency status, feature flags, and event times, levels and categories are included. " +
+                        "No log messages, exceptions, URLs, paths, cookie data, history, downloads or tokens are exported.",
+                        cancellationToken).ConfigureAwait(false);
+                }
+
+                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+            // Windows cannot rename the new archive while the exclusive stream is open.
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, destination, true);
+            ownsTemporary = false;
         }
         finally
         {
-            try
+            if (ownsTemporary)
             {
-                File.Delete(temporary);
-            }
-            catch (IOException)
-            {
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logging.Warning("Diagnostics", $"Unable to remove partial archive: {ex.GetType().Name}");
+                }
             }
         }
     }
+
+    private static string ExportCategory(string category) => category switch
+    {
+        "ActivityRecorder" or "Clipboard" or "DependencyDownload" or "DependencyInstaller" or "DependencyWindow"
+            or "Diagnostics" or "DownloadQueue" or "FFmpeg" or "History" or "ProcessRunner" or "Settings"
+            or "Shutdown" or "Startup" or "Statistics" or "UnhandledException" => category,
+        _ => "Other"
+    };
 
     private static async Task WriteJsonEntryAsync<T>(
         ZipArchive archive,

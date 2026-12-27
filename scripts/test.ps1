@@ -3,7 +3,7 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
     [ValidateRange(1, 100000)]
-    [int]$MinimumExpectedTests = 179,
+    [int]$MinimumExpectedTests = 214,
     [switch]$NoRestore,
     [switch]$NoBuild
 )
@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$solution = Join-Path $projectRoot 'IDM_UltraV3Pro.slnx'
+$solution = Join-Path $projectRoot 'ytdlp-ui.slnx'
 $testExecutable = Join-Path $projectRoot "artifacts\bin\IDM_UltraV3Pro.Tests\$Configuration\net10.0-windows\IDM_UltraV3Pro.Tests.exe"
 
 $runId = [Guid]::NewGuid().ToString('N')

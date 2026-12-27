@@ -16,7 +16,7 @@ Open “依赖管理” and inspect status, detected/target versions and details
 - **Version too old:** restore the managed version or update the local manifest through a reviewed release change.
 - **Locked/permission denied:** close other application instances and security scanners that hold the staging file, then retry. No administrator elevation should normally be needed.
 
-## YouTube preview or media request fails (3.1.0 RC1)
+## YouTube preview or media request fails (3.1.0)
 
 - A reset by itself does not identify a TLS failure or an expired session. For an explicit TLS handshake failure check the network and proxy; for certificate verification check the clock and certificate trust. Never bypass verification. A proxy connection error or HTTP 407 needs a working proxy. A DNS lookup failure needs name resolution. None of those messages is a request for cookies.
 
@@ -50,4 +50,4 @@ The persistence layer renames the corrupt document with a `.corrupt-<timestamp>`
 
 ## Export diagnostics
 
-Use the log window's diagnostic export. The ZIP contains system/dependency state, redacted logs and non-sensitive feature flags. It excludes Cookie data, history URLs, download contents and configured paths. Review any archive before sharing it.
+Use the log window's diagnostic export. The ZIP contains system and dependency state, selected non-sensitive settings, and event times, severity and component names. Free-form messages and exception details stay local. If an existing ZIP is open in another program, close it or choose a different path and retry. Review any archive before sharing it.

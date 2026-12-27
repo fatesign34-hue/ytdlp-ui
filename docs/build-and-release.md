@@ -16,22 +16,22 @@ All scripts resolve the repository from `$PSScriptRoot`, stop on failures and ca
 Set-Location "<project-root>"
 # Start from a clean checkout. Preserve previous evidence outside the project.
 .\scripts\restore.ps1
-dotnet format .\IDM_UltraV3Pro.slnx --verify-no-changes --no-restore
-dotnet build .\IDM_UltraV3Pro.slnx -c Debug --no-restore
-& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Debug\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 179
-dotnet build .\IDM_UltraV3Pro.slnx -c Release --no-restore
-& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Release\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 179
+dotnet format .\ytdlp-ui.slnx --verify-no-changes --no-restore
+dotnet build .\ytdlp-ui.slnx -c Debug --no-restore
+& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Debug\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 214
+dotnet build .\ytdlp-ui.slnx -c Release --no-restore
+& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Release\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 214
 .\scripts\publish.ps1 -Runtime win-x64 -NoRestore
 .\scripts\build-installer.ps1 -SkipPublish
 .\scripts\package-source.ps1 -Version 3.1.0
 ```
 
-The test projects use Microsoft Testing Platform. In this configuration, plain `dotnet test` can discover zero tests and exit with code 5; that output is neither a pass nor an acceptable release check. The direct Debug and Release executables above must each report 179 discovered tests, 179 passed, 0 failed and 0 skipped. `scripts\test.ps1` provides the same guarded entry point and accepts `-MinimumExpectedTests 179`.
+The test projects use Microsoft Testing Platform. In this configuration, plain `dotnet test` can discover zero tests and exit with code 5; that output is neither a pass nor an acceptable release check. The direct Debug and Release executables above must each report 214 discovered tests, 214 passed, 0 failed and 0 skipped. `scripts\test.ps1` provides the same guarded entry point and accepts `-MinimumExpectedTests 214`.
 
 For CI or controlled release, restore with the checked-in lock files:
 
 ```powershell
-dotnet restore .\IDM_UltraV3Pro.slnx --configfile .\NuGet.config --locked-mode
+dotnet restore .\ytdlp-ui.slnx --configfile .\NuGet.config --locked-mode
 ```
 
 ## Outputs
@@ -47,14 +47,16 @@ The Windows publish tree includes runtime license files under `Notices/`.
 - intermediates: `artifacts\obj\<project>`
 - test reports: `artifacts\test-results\<configuration>`
 - self-contained publish: `artifacts\publish\win-x64`
-- installer: `artifacts\installer\IDM_UltraV3Pro_Setup_3.1.0.exe`
-- source archive: `artifacts\source\IDM_UltraV3Pro-3.1.0-source.zip`
+- installer: `artifacts\installer\ytdlp-ui-Setup-3.1.0.exe`
+- source archive: `artifacts\source\ytdlp-ui-3.1.0-source.zip`
 
 The publish profile enables self-contained single-file publishing, keeps trimming and ReadyToRun disabled, and targets `win-x64`. “Single-file” applies to managed application/runtime bundling; the complete publish directory remains the deployable unit because WPF/native sidecars and copied notice/manifest files may exist.
 
-For local RC1 the numeric product version stays 3.1.0; the main window displays 3.1.0-rc.1. The installer uses its own English defaults plus project-provided Simplified Chinese messages in `installer/ChineseSimplified.isl`. Untranslated diagnostic messages fall back to English. Test both languages and check upgrade, uninstall and downgrade refusal in an isolated Windows environment. The test script uses a fresh report directory per run and rejects skipped tests.
+The ytdlp-ui build under test displays 3.1.0 in the application and installer. The published RC1 and this build share the same numeric version, but use different installer filenames. Keep their output directories separate and verify SHA-256 against the matching manifest. Test installing over RC1; the older installer cannot distinguish these builds by numeric version. The installer uses its own English defaults plus project-provided Simplified Chinese messages in `installer/ChineseSimplified.isl`. Untranslated diagnostic messages fall back to English. Test both languages and check upgrade, uninstall and downgrade refusal in an isolated Windows environment. The test script uses a fresh report directory per run and rejects skipped tests.
 
 ### Upgrade shortcut regression
+
+See the [manual checklist](manual-acceptance.md). The executable is now `ytdlp-ui.exe`. Keep the previous AppId, mutex and `%LocalAppData%\IDM_UltraV3Pro` data root. Only retire recognized legacy files after checking their identity and the new shortcuts. Preserve custom links and unknown binaries; a pinned taskbar item may need re-pinning.
 
 In a disposable guest, install 3.0.3 to a custom folder and enable its desktop shortcut. Upgrade in English, then repeat in Simplified Chinese. Check that the original install path and desktop choice survive, and that exactly one Start menu uninstall link points to the registered uninstaller. Repeat from a machine already containing the two old links. If the opposite-language link points elsewhere or carries custom arguments, verify its bytes are preserved. A conflicting destination must not be overwritten. Verify default uninstall preserves downloaded files, settings, tools and history. Use synthetic data only.
 

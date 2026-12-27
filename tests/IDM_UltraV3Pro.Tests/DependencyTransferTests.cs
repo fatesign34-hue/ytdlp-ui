@@ -450,6 +450,90 @@ public sealed class DependencyTransferTests
         Assert.IsEmpty(Directory.GetFiles(root.Root));
     }
 
+    private sealed class BrokenBody(Exception failure) : MemoryStream("abc"u8.ToArray())
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) =>
+            Position == Length ? ValueTask.FromException<int>(failure) : base.ReadAsync(buffer, token);
+    }
+
+    private static HttpResponseMessage BrokenResponse(Exception failure)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenBody(failure)) };
+        response.Headers.ETag = EntityTagHeaderValue.Parse(Tag);
+        response.Content.Headers.ContentLength = 6;
+        return response;
+    }
+
+    [TestMethod]
+    public async Task PlainResponseReadIOExceptionResumesWithValidatorWithoutLeakingDetails()
+    {
+        using TestDirectory root = new();
+        await using var log = new TestLoggingService();
+        var stub = new Stub((n, _) => n == 1
+            ? BrokenResponse(new IOException("synthetic-frame-detail"))
+            : Response("def", 3, 3));
+        using var service = Service(stub, log);
+        var result = await service.DownloadPackageAsync(Pin(), root.Combine("pkg.partial"), root.Root, null);
+        Assert.IsTrue(result.Success, result.ErrorCode);
+        Assert.AreEqual(2, stub.Calls);
+        Assert.AreEqual(3L, stub.Headers[1].From);
+        Assert.AreEqual(Tag, stub.Headers[1].IfRange);
+        Assert.AreEqual("abcdef", await File.ReadAllTextAsync(result.DestinationPath));
+        Assert.IsTrue(log.GetRecentEntries().Any(e => e.Message.Contains("RESPONSE_ENDED")));
+        Assert.IsFalse(log.GetRecentEntries().Any(e => e.ToString().Contains("synthetic-frame-detail")));
+    }
+
+    [TestMethod]
+    public async Task RepeatedBodyReadFailuresRetainOneVerifiedCheckpointWithinTheRetryBudget()
+    {
+        using TestDirectory root = new();
+        var stub = new Stub((_, _) => BrokenResponse(new IOException("incomplete frame")));
+        using var service = Service(stub);
+        var interrupted = await service.DownloadPackageAsync(Pin(), root.Combine("pkg.partial"), root.Root, null);
+        Assert.IsFalse(interrupted.Success);
+        Assert.AreEqual("RESPONSE_ENDED", interrupted.ErrorCode);
+        Assert.AreEqual(5, stub.Calls);
+        Assert.IsFalse(File.Exists(interrupted.DestinationPath));
+        string checkpoint = Directory.GetFiles(root.Root, "*.resume").Single();
+        var second = new Stub((_, _) => Response("def", 3, 3));
+        using var retry = Service(second);
+        var result = await retry.DownloadPackageAsync(Pin(), root.Combine("next.partial"), root.Root, null);
+        Assert.IsTrue(result.Success);
+        Assert.AreEqual(3L, second.Headers.Single().From);
+        Assert.AreEqual(Tag, second.Headers.Single().IfRange);
+        Assert.AreEqual("abcdef", await File.ReadAllTextAsync(result.DestinationPath));
+        Assert.IsFalse(File.Exists(checkpoint));
+    }
+
+    [TestMethod]
+    public async Task CertificateFailureWhileReadingResponseCannotBeRetriedAsAnInterruptedBody()
+    {
+        using TestDirectory root = new();
+        var stub = new Stub((_, _) => BrokenResponse(new IOException("TLS", new System.Security.Authentication.AuthenticationException())));
+        using var service = Service(stub);
+        var result = await service.DownloadPackageAsync(Pin(), root.Combine("pkg.partial"), root.Root, null);
+        Assert.IsFalse(result.Success);
+        Assert.AreEqual("TLS_AUTH", result.ErrorCode);
+        Assert.AreEqual(1, stub.Calls);
+        Assert.IsEmpty(Directory.GetFiles(root.Root));
+    }
+
+    [TestMethod]
+    public async Task ExistingPackageDestinationIsAStorageErrorAndNeverRetriedOrRemoved()
+    {
+        using TestDirectory root = new();
+        var stub = new Stub((_, _) => Response("abcdef"));
+        using var service = Service(stub);
+        string existing = root.Combine("owned-by-other.partial");
+        await File.WriteAllTextAsync(existing, "keep");
+        var result = await service.DownloadPackageAsync(Pin(), existing, root.Root, null);
+        Assert.IsFalse(result.Success);
+        Assert.AreEqual("PACKAGE_IO", result.ErrorCode);
+        Assert.AreEqual(0, stub.Calls);
+        Assert.AreEqual("keep", await File.ReadAllTextAsync(existing));
+        Assert.IsFalse(DependencyTransferFailure.Classify(new IOException("storage"), true).Retryable);
+    }
+
     private sealed class PrematureStream() : MemoryStream("abc"u8.ToArray())
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) =>

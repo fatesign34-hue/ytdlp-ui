@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$installerScript = Join-Path $projectRoot 'installer\IDM_UltraV3Pro.iss'
+$installerScript = Join-Path $projectRoot 'installer\ytdlp-ui.iss'
 
 if (-not $SkipPublish) {
     & (Join-Path $PSScriptRoot 'publish.ps1') -Runtime win-x64
@@ -50,7 +50,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }
 
-$installer = Join-Path $projectRoot 'artifacts\installer\IDM_UltraV3Pro_Setup_3.1.0.exe'
+$installer = Join-Path $projectRoot 'artifacts\installer\ytdlp-ui-Setup-3.1.0.exe'
 if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
     throw "Installer output was not produced: $installer"
 }

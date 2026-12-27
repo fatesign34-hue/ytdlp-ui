@@ -82,7 +82,8 @@ public sealed class SettingsService : ISettingsService
             AppSettings migrated = MigrateAndRepair(result.Value);
             _current = migrated;
 
-            if (!result.FileExisted || result.RecoveredFromBackup || result.Value.SchemaVersion != migrated.SchemaVersion)
+            // A corrupt file is quarantined even when there was no readable backup.
+            if (!result.FileExisted || result.CorruptFilePath is not null || result.Value.SchemaVersion != migrated.SchemaVersion)
             {
                 await _store.WriteAsync(_paths.SettingsFilePath, migrated, cancellationToken).ConfigureAwait(false);
             }
@@ -148,16 +149,20 @@ public sealed class SettingsService : ISettingsService
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         string fullPath = Path.GetFullPath(sourcePath);
 
-        await using FileStream stream = new(
-            fullPath,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            81920,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        // The selected file may be the active settings file or its backup. Release it before saving.
+        AppSettings? imported;
+        await using (FileStream stream = new(
+                         fullPath,
+                         FileMode.Open,
+                         FileAccess.Read,
+                         FileShare.Read,
+                         81920,
+                         FileOptions.Asynchronous | FileOptions.SequentialScan))
+        {
+            imported = await JsonSerializer.DeserializeAsync<AppSettings>(stream, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
 
-        AppSettings? imported = await JsonSerializer.DeserializeAsync<AppSettings>(stream, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
         if (imported is null)
         {
             return new SettingsValidationResult(
@@ -313,7 +318,7 @@ public sealed class SettingsService : ISettingsService
         settings.PreferredResolution = settings.PreferredResolution.Trim().ToLowerInvariant();
         settings.PreferredVideoContainer = settings.PreferredVideoContainer.Trim().ToLowerInvariant();
         settings.PreferredAudioFormat = settings.PreferredAudioFormat.Trim().ToLowerInvariant();
-        settings.SubtitleLanguages = settings.SubtitleLanguages.Trim();
+        settings.SubtitleLanguages = settings.SubtitleLanguages?.Trim() ?? new AppSettings().SubtitleLanguages;
         settings.Appearance = settings.Appearance is "light" or "system" ? settings.Appearance : "dark";
         settings.UiLanguage = Infrastructure.UiText.Normalize(settings.UiLanguage);
         settings.BrowserCookieSource = settings.BrowserCookieSource.Trim().ToLowerInvariant();

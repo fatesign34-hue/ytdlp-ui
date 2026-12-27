@@ -1,8 +1,8 @@
-# IDM Ultra V3 Pro 3.1.0 RC1：yt-dlp 软暂停与恢复
+# ytdlp-ui 3.1.0：yt-dlp 软暂停与恢复
 
 ## 适用范围
 
-本文对应当前 3.1.0 候选源码。软暂停由 `YtDlpDownloadEngine` 实现，旧版的[验收记录](docs/final-verification.md)只适用于 3.0.3。
+本文对应当前 3.1.0 源码。软暂停由 `YtDlpDownloadEngine` 实现，旧版的[验收记录](docs/final-verification.md)只适用于 3.0.3。
 
 保持不变：
 

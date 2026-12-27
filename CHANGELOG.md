@@ -1,6 +1,21 @@
 # Changelog
 
-## 3.1.0 — [Release Candidate 1](https://github.com/fatesign34-hue/IDM-UltraV3Pro/releases/tag/v3.1.0-rc.1)
+## 3.1.0 — stable build under test (unreleased)
+
+- Rename the app to ytdlp-ui. Keep the existing per-user data directory, installer identity and single-instance lock for upgrades. New downloads and source archives use the ytdlp-ui name.
+
+- Retry interrupted dependency response reads, including truncated TLS frames, without treating storage or certificate errors as retryable.
+- Close the diagnostic ZIP before replacing it on Windows. Export event metadata instead of free-form messages and exceptions that can reveal paths or URLs.
+- Recover missing optional settings and retain valid history and statistics when older data contains null entries, duplicate case variants or invalid durations.
+- Release the import file before saving settings so Windows can replace the active file or rotate its backup.
+- Honour cancellation when a missing tool or a transport error is reported late. Do not leave a hidden queue entry if admission was cancelled.
+- All callers now wait for the same shutdown. Abandoning one wait cannot dispose tools while the queue is still draining.
+- Release unused file names when removing finished rows, keep on-disk files and partial downloads protected, and reject retries of removed rows.
+- Stop showing an ETA on finished tasks. Keep terminal notifications scoped to each attempt without retaining removed task IDs.
+- Check for an existing instance before opening user data services. Use the same 3.1.0 display version in the application and installer.
+- Keep cancellations distinct from failed FFmpeg probes. Ignore unavailable stream fields and out-of-range durations without discarding valid metadata.
+
+## 3.1.0 — [Release Candidate 1](https://github.com/fatesign34-hue/ytdlp-ui/releases/tag/v3.1.0-rc.1)
 
 - Resume interrupted tool downloads when supported, check ranges and complete package hashes, and distinguish connection, read, TLS and HTTP failures.
 - Retry only failed online installations after confirmation, without reinstalling verified tools or automatically sending offline imports to the network.
