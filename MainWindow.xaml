@@ -47,6 +47,7 @@
     </Style>
   </Window.Resources>
 
+  <i:WindowViewport LayoutFloor="944,440">
   <Grid Margin="22,14,22,12">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
@@ -142,12 +143,12 @@
             </ComboBox.ItemTemplate>
           </ComboBox>
           <StackPanel Orientation="Horizontal" Visibility="{Binding IsVideo, Converter={StaticResource BooleanToVisibilityConverter}}">
-            <ComboBox Width="90" Margin="7,0,0,0" ItemsSource="{Binding Resolutions}" SelectedItem="{Binding SelectedResolution}"
+            <ComboBox Width="90" Margin="7,0,0,0" ItemTemplate="{StaticResource LocalOption}" ItemsSource="{Binding Resolutions}" SelectedItem="{Binding SelectedResolution}"
                       ToolTip="{i:Loc ResolutionHint}" AutomationProperties.Name="{i:Loc ResolutionLimit}"/>
             <ComboBox Width="78" Margin="7,0,0,0" ItemsSource="{Binding Containers}" SelectedItem="{Binding SelectedContainer}"
                       AutomationProperties.Name="{i:Loc VideoContainer}"/>
           </StackPanel>
-          <ComboBox Width="98" Margin="7,0,0,0" ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}"
+          <ComboBox Width="98" Margin="7,0,0,0" ItemTemplate="{StaticResource LocalOption}" ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}"
                     Visibility="{Binding IsAudio, Converter={StaticResource BooleanToVisibilityConverter}}"
                     AutomationProperties.Name="{i:Loc AudioOutput}" ToolTip="{i:Loc AudioHint}"/>
           <TextBlock Text="{i:Loc SaveTo}" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="20,0,8,0"/>
@@ -438,4 +439,5 @@
                  Text="{Binding StatusMessage}" Margin="0,0,15,0" ToolTip="{Binding StatusMessage}"/>
     </DockPanel>
   </Grid>
+  </i:WindowViewport>
 </Window>

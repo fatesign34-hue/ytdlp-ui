@@ -321,7 +321,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     public string PreviewError => _previewErrorKey == null ? _previewError : UiText.Get(_previewErrorKey);
-    public string PreviewDetail => _previewError;
+    public string PreviewDetail => _previewErrorKey == "CheckFailed" ? _previewError : PreviewError;
     public bool HasPreviewError => _previewError.Length != 0;
 
     private void ClearPreviewError()
@@ -352,6 +352,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(StatusMessage));
             OnPropertyChanged(nameof(DependencySummary));
             OnPropertyChanged(nameof(PreviewError));
+            OnPropertyChanged(nameof(PreviewDetail));
         }
     }
 
@@ -715,7 +716,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             else
             {
                 _previewError = SensitiveDataRedactor.Redact(exception.Message);
-                _previewErrorKey = exception is FileNotFoundException ? "CheckFailed" : null;
+                _previewErrorKey = exception switch
+                {
+                    MediaPreflightException media => media.MessageKey,
+                    FileNotFoundException => "CheckFailed",
+                    _ => null
+                };
                 NotifyPreviewError();
                 _message = () => UiText.Format("PreviewFailed", PreviewError);
                 OnPropertyChanged(nameof(StatusMessage));

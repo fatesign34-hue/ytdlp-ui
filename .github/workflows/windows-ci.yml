@@ -41,7 +41,7 @@ jobs:
 
       - name: Test Release
         shell: pwsh
-        run: .\scripts\test.ps1 -Configuration Release -MinimumExpectedTests 214 -NoBuild -NoRestore
+        run: .\scripts\test.ps1 -Configuration Release -MinimumExpectedTests 226 -NoBuild -NoRestore
 
       - name: Publish win-x64
         shell: pwsh

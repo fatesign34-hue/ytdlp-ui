@@ -32,7 +32,8 @@ public partial class MainWindow : Window
     internal MainWindow(MainWindowViewModel model)
     {
         InitializeComponent();
-        SetBinding(TitleProperty, new LocExtension("Downloads")
+        bool isolated = App.Services?.Paths is Services.Paths.ApplicationPathService { IsIsolated: true };
+        SetBinding(TitleProperty, new LocExtension(isolated ? "Acceptance" : "Downloads")
         {
             StringFormat = $"{ApplicationVersion.Name} {ApplicationVersion.Display}  ·  {{0}}"
         });

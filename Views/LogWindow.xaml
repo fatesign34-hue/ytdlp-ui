@@ -11,6 +11,7 @@
         MinHeight="480"
         i:WindowWorkArea.Enabled="True"
         WindowStartupLocation="CenterOwner">
+    <i:WindowViewport LayoutFloor="744,440">
     <Grid Margin="20">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
@@ -33,4 +34,5 @@
             <Button Style="{StaticResource PrimaryButton}" Content="{i:Loc ExportLog}" Click="ExportDiagnostics_Click"/>
         </WrapPanel>
     </Grid>
+    </i:WindowViewport>
 </Window>

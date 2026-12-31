@@ -83,7 +83,13 @@ public sealed class DependencyItemViewModel : ObservableObject
     {
         Status = status.Status;
         CurrentVersion = status.CurrentVersion?.ToString() ?? "-";
-        Message = status.Message ?? status.Validation?.ErrorMessage ?? string.Empty;
+        Message = status.Status switch
+        {
+            DependencyStatusKind.Missing => UiText.Format("ToolFileMissing", DisplayName),
+            DependencyStatusKind.Outdated when status.Validation?.ErrorCode == "VERSION_TOO_OLD"
+                => UiText.Format("ToolMinimumVersion", CurrentVersion, Descriptor.MinimumVersion),
+            _ => status.Message ?? status.Validation?.ErrorMessage ?? string.Empty
+        };
         Progress = status.Status == DependencyStatusKind.Ready ? 100 : 0;
         IsBusy = false;
     }

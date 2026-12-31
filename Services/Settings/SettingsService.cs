@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Logging;
 using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Persistence;
@@ -166,7 +167,7 @@ public sealed class SettingsService : ISettingsService
         if (imported is null)
         {
             return new SettingsValidationResult(
-                new[] { new SettingsValidationError(nameof(sourcePath), "导入文件不包含有效设置。") });
+                new[] { new SettingsValidationError(nameof(sourcePath), UiText.Get("SettingsInvalid")) });
         }
 
         return await SaveAsync(MigrateAndRepair(imported), cancellationToken).ConfigureAwait(false);
@@ -185,46 +186,46 @@ public sealed class SettingsService : ISettingsService
 
         if (string.IsNullOrWhiteSpace(settings.DownloadPath))
         {
-            errors.Add(new SettingsValidationError(nameof(settings.DownloadPath), "下载目录不能为空。"));
+            errors.Add(new SettingsValidationError(nameof(settings.DownloadPath), UiText.Get("FolderRequired")));
         }
         else if (!Path.IsPathFullyQualified(settings.DownloadPath))
         {
-            errors.Add(new SettingsValidationError(nameof(settings.DownloadPath), "下载目录必须是绝对路径。"));
+            errors.Add(new SettingsValidationError(nameof(settings.DownloadPath), UiText.Format("FullPathRequired", UiText.Get("DefaultFolder"))));
         }
         else if (verifyFileSystem && !CanWriteDirectory(settings.DownloadPath, out string? writeError))
         {
-            errors.Add(new SettingsValidationError(nameof(settings.DownloadPath), $"下载目录不可写：{writeError}"));
+            errors.Add(new SettingsValidationError(nameof(settings.DownloadPath), UiText.Format("FolderWrite", writeError ?? "")));
         }
 
-        AddRangeError(errors, nameof(settings.MaxConcurrentDownloads), settings.MaxConcurrentDownloads, 1, 16, "最大并发下载");
-        AddRangeError(errors, nameof(settings.FragmentThreads), settings.FragmentThreads, 1, 32, "视频分片线程数");
-        AddRangeError(errors, nameof(settings.Aria2Connections), settings.Aria2Connections, 1, 16, "aria2 连接数");
+        AddRangeError(errors, nameof(settings.MaxConcurrentDownloads), settings.MaxConcurrentDownloads, 1, 16, UiText.Get("Concurrency"));
+        AddRangeError(errors, nameof(settings.FragmentThreads), settings.FragmentThreads, 1, 32, UiText.Get("Fragments"));
+        AddRangeError(errors, nameof(settings.Aria2Connections), settings.Aria2Connections, 1, 16, UiText.Get("AriaLinks"));
         AddRangeError(
             errors,
             nameof(settings.ClipboardDeduplicationSeconds),
             settings.ClipboardDeduplicationSeconds,
             30,
             3600,
-            "剪贴板去重时间");
+            UiText.Get("Dedup"));
 
         if (!VideoContainers.Contains(settings.PreferredVideoContainer))
         {
-            errors.Add(new SettingsValidationError(nameof(settings.PreferredVideoContainer), "视频容器仅支持 mp4、mkv 或 webm。"));
+            errors.Add(new SettingsValidationError(nameof(settings.PreferredVideoContainer), UiText.Get("InvalidContainer")));
         }
 
         if (!AudioFormats.Contains(settings.PreferredAudioFormat))
         {
-            errors.Add(new SettingsValidationError(nameof(settings.PreferredAudioFormat), "音频格式无效。"));
+            errors.Add(new SettingsValidationError(nameof(settings.PreferredAudioFormat), UiText.Format("InvalidField", UiText.Get("AudioFormat"))));
         }
 
         if (!IsValidResolution(settings.PreferredResolution))
         {
-            errors.Add(new SettingsValidationError(nameof(settings.PreferredResolution), "分辨率必须是 best 或 144 到 4320 之间的整数。"));
+            errors.Add(new SettingsValidationError(nameof(settings.PreferredResolution), UiText.Get("InvalidResolution")));
         }
 
         if (!SupportedBrowsers.Contains(settings.BrowserCookieSource))
         {
-            errors.Add(new SettingsValidationError(nameof(settings.BrowserCookieSource), "浏览器 Cookie 来源无效。"));
+            errors.Add(new SettingsValidationError(nameof(settings.BrowserCookieSource), UiText.Format("InvalidField", UiText.Get("Browser"))));
         }
 
         ValidateOptionalExecutablePath(errors, nameof(settings.YtDlpPath), settings.YtDlpPath, verifyFileSystem);
@@ -241,11 +242,11 @@ public sealed class SettingsService : ISettingsService
         {
             if (!Path.IsPathFullyQualified(settings.CookieFile))
             {
-                errors.Add(new SettingsValidationError(nameof(settings.CookieFile), "Cookie 文件必须使用绝对路径。"));
+                errors.Add(new SettingsValidationError(nameof(settings.CookieFile), UiText.Format("FullPathRequired", UiText.Get("CookieFile"))));
             }
-            else if (verifyFileSystem && !CanReadFile(settings.CookieFile, out string? readError))
+            else if (verifyFileSystem && !CanReadFile(settings.CookieFile, out _))
             {
-                errors.Add(new SettingsValidationError(nameof(settings.CookieFile), $"Cookie 文件不可读：{readError}"));
+                errors.Add(new SettingsValidationError(nameof(settings.CookieFile), UiText.Get("CookieRead")));
             }
         }
 
@@ -320,7 +321,7 @@ public sealed class SettingsService : ISettingsService
         settings.PreferredAudioFormat = settings.PreferredAudioFormat.Trim().ToLowerInvariant();
         settings.SubtitleLanguages = settings.SubtitleLanguages?.Trim() ?? new AppSettings().SubtitleLanguages;
         settings.Appearance = settings.Appearance is "light" or "system" ? settings.Appearance : "dark";
-        settings.UiLanguage = Infrastructure.UiText.Normalize(settings.UiLanguage);
+        settings.UiLanguage = UiText.Normalize(settings.UiLanguage);
         settings.BrowserCookieSource = settings.BrowserCookieSource.Trim().ToLowerInvariant();
         return settings;
     }
@@ -401,7 +402,7 @@ public sealed class SettingsService : ISettingsService
     {
         if (value < minimum || value > maximum)
         {
-            errors.Add(new SettingsValidationError(propertyName, $"{displayName}必须在 {minimum} 到 {maximum} 之间。"));
+            errors.Add(new SettingsValidationError(propertyName, UiText.Format("Limits", displayName, minimum, maximum)));
         }
     }
 
@@ -424,13 +425,13 @@ public sealed class SettingsService : ISettingsService
 
         if (!Path.IsPathFullyQualified(value))
         {
-            errors.Add(new SettingsValidationError(propertyName, $"{propertyName} 必须是绝对路径；留空可使用自动检测。"));
+            errors.Add(new SettingsValidationError(propertyName, UiText.Format("FullPathRequired", propertyName)));
             return;
         }
 
         if (verifyFileSystem && !File.Exists(value))
         {
-            errors.Add(new SettingsValidationError(propertyName, $"文件不存在：{value}"));
+            errors.Add(new SettingsValidationError(propertyName, UiText.Format("ToolFileMissing", propertyName)));
         }
     }
 

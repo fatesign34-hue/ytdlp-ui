@@ -1,3 +1,4 @@
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Models.Dependencies;
 using IDM_UltraV3Pro.Processes;
@@ -9,6 +10,40 @@ namespace IDM_UltraV3Pro.Tests;
 [TestClass]
 public sealed class DependencyResolverTests
 {
+    [TestMethod]
+    [DoNotParallelize]
+    public void ToolStatusUsesLocalizedGuidanceWithoutChangingVersionChecks()
+    {
+        var item = new ViewModels.DependencyItemViewModel(CreateDescriptor());
+        var current = DependencyVersion.Parse("0.8");
+        var validation = new DependencyValidationResult(false, null, current, true, AuthenticodeStatus.NotSigned,
+            [], "VERSION_TOO_OLD", "English diagnostic");
+        var status = new DependencyStatus(item.Descriptor, DependencyStatusKind.Outdated, null, current,
+            DependencyVersion.Parse("2.0"), DependencyResolutionSource.PathEnvironment, validation, validation.ErrorMessage);
+        string previous = UiText.Current.Code;
+        try
+        {
+            foreach (var language in UiText.Languages)
+            {
+                UiText.Current.Apply(language.Code);
+                item.ApplyStatus(status);
+                Assert.AreEqual(DependencyStatusKind.Outdated, item.Status);
+                Assert.AreEqual("0.8", item.CurrentVersion);
+                Assert.AreEqual(UiText.Format("ToolMinimumVersion", "0.8", "1.2.3"), item.Message, language.Code);
+                StringAssert.Contains(item.Message, "0.8");
+                StringAssert.Contains(item.Message, "1.2.3");
+                item.ApplyStatus(status with { Status = DependencyStatusKind.Missing, CurrentVersion = null, Validation = null });
+                Assert.AreEqual(UiText.Format("ToolFileMissing", "yt-dlp"), item.Message);
+                item.ApplyStatus(status with { Status = DependencyStatusKind.Invalid, Validation = null, Message = "ERR_42" });
+                Assert.AreEqual("ERR_42", item.Message);
+            }
+        }
+        finally
+        {
+            UiText.Current.Apply(previous);
+        }
+    }
+
     [TestMethod]
     public async Task ResolverUsesConfiguredThenManagedThenPortablePriorityAsync()
     {
@@ -148,7 +183,46 @@ public sealed class DependencyResolverTests
         Assert.IsTrue(valid.IsValid, valid.ErrorMessage);
     }
 
-    private static DependencyDescriptor CreateDescriptor(string executable = "yt-dlp.exe") => new()
+    [TestMethod]
+    public async Task FlatFfmpegPairUsesItsOwnCompanionAndNeverAnUnrelatedBinDirectoryAsync()
+    {
+        using TestDirectory directory = new();
+        string tools = directory.Combine("portable tools");
+        Directory.CreateDirectory(tools);
+        foreach (string source in Directory.EnumerateFiles(Path.Combine(AppContext.BaseDirectory, "FakeTool")))
+        {
+            File.Copy(source, Path.Combine(tools, Path.GetFileName(source)));
+        }
+
+        string primary = Path.Combine(tools, "ffmpeg.exe");
+        string companion = Path.Combine(tools, "ffprobe.exe");
+        File.Copy(Path.Combine(tools, "IDM_UltraV3Pro.FakeTool.exe"), primary);
+        File.Copy(primary, companion);
+        var descriptor = CreateDescriptor("bin/ffmpeg.exe", new DependencyExecutableDescriptor
+        {
+            Id = "ffprobe",
+            RelativePath = "bin/ffprobe.exe",
+            VersionPattern = @"(?m)^fake-tool (?<version>\d+(?:\.\d+)*)$"
+        });
+        var validator = new DependencyVersionService(new ProcessRunner(), new AuthenticodeVerificationService());
+        var valid = await validator.ValidateAsync(descriptor, primary);
+        Assert.IsTrue(valid.IsValid, valid.ErrorMessage);
+
+        string unrelated = directory.Combine("bin");
+        Directory.CreateDirectory(unrelated);
+        File.Move(companion, Path.Combine(unrelated, "ffprobe.exe"));
+        var missing = await validator.ValidateAsync(descriptor, primary);
+        Assert.IsFalse(missing.IsValid);
+        Assert.AreEqual("DEPENDENCY_INCOMPLETE", missing.ErrorCode);
+        Assert.AreEqual("ffprobe", missing.MissingExecutables.Single());
+
+        await File.WriteAllBytesAsync(companion, [0x4d, 0x5a]);
+        var damaged = await validator.ValidateAsync(descriptor, primary);
+        Assert.IsFalse(damaged.IsValid);
+        Assert.AreEqual("ARCHITECTURE_READ_FAILED", damaged.ErrorCode);
+    }
+
+    private static DependencyDescriptor CreateDescriptor(string executable = "yt-dlp.exe", params DependencyExecutableDescriptor[] companions) => new()
     {
         Id = "yt-dlp",
         DisplayName = "yt-dlp",
@@ -159,6 +233,7 @@ public sealed class DependencyResolverTests
         FileName = executable,
         ArchiveType = DependencyArchiveType.None,
         ExecutableRelativePath = executable,
+        AdditionalExecutables = companions,
         VersionArguments = new[] { "--version" },
         VersionPattern = @"(?m)^fake-tool (?<version>\d+(?:\.\d+)*)$",
         Sha256 = new string('0', 64),

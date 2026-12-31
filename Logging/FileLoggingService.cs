@@ -13,10 +13,13 @@ public sealed class FileLoggingService : ILoggingService
     private static readonly TimeSpan Retention = TimeSpan.FromDays(14);
 
     private readonly IApplicationPathService _paths;
-    private readonly Channel<LogEntry> _channel;
+    private readonly record struct WriteRequest(LogEntry? Entry, TaskCompletionSource<bool>? Flush);
+
+    private readonly Channel<WriteRequest> _channel;
     private readonly ConcurrentQueue<LogEntry> _recentEntries = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Task _writerTask;
+    private Exception? _writeFailure;
     private bool _disposed;
 
     public FileLoggingService(IApplicationPathService paths)
@@ -24,7 +27,7 @@ public sealed class FileLoggingService : ILoggingService
         _paths = paths;
         Directory.CreateDirectory(paths.LogsDirectory);
         CurrentLogFilePath = Path.Combine(paths.LogsDirectory, $"app-{DateTime.UtcNow:yyyyMMdd}.log");
-        _channel = Channel.CreateUnbounded<LogEntry>(new UnboundedChannelOptions
+        _channel = Channel.CreateUnbounded<WriteRequest>(new UnboundedChannelOptions
         {
             SingleReader = true,
             SingleWriter = false,
@@ -65,7 +68,7 @@ public sealed class FileLoggingService : ILoggingService
         {
         }
 
-        _channel.Writer.TryWrite(entry);
+        _channel.Writer.TryWrite(new WriteRequest(entry, null));
         EntryWritten?.Invoke(this, entry);
     }
 
@@ -84,9 +87,19 @@ public sealed class FileLoggingService : ILoggingService
 
     public async Task FlushAsync(CancellationToken cancellationToken = default)
     {
-        while (_channel.Reader.Count > 0)
+        cancellationToken.ThrowIfCancellationRequested();
+        // A FIFO barrier acknowledges the last append, even if the reader has already dequeued it.
+        TaskCompletionSource<bool> barrier = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_channel.Writer.TryWrite(new WriteRequest(null, barrier)) &&
+            await barrier.Task.WaitAsync(cancellationToken).ConfigureAwait(false))
         {
-            await Task.Delay(25, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await _writerTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (_writeFailure is not null)
+        {
+            throw new IOException("The log writer stopped before flushing.", _writeFailure);
         }
     }
 
@@ -117,10 +130,16 @@ public sealed class FileLoggingService : ILoggingService
         {
             DeleteExpiredLogs();
 
-            await foreach (LogEntry entry in _channel.Reader.ReadAllAsync(_shutdown.Token).ConfigureAwait(false))
+            await foreach (WriteRequest request in _channel.Reader.ReadAllAsync(_shutdown.Token).ConfigureAwait(false))
             {
+                if (request.Flush is not null)
+                {
+                    request.Flush.TrySetResult(true);
+                    continue;
+                }
+
                 await RotateIfNeededAsync().ConfigureAwait(false);
-                string line = FormatEntry(entry);
+                string line = FormatEntry(request.Entry!);
 
                 using NamedMutexLease lease = await NamedMutexLease.AcquireAsync(
                         CurrentLogFilePath,
@@ -141,7 +160,16 @@ public sealed class FileLoggingService : ILoggingService
         }
         catch (Exception exception)
         {
+            _writeFailure = exception;
             System.Diagnostics.Debug.WriteLine($"Logging failed: {exception}");
+        }
+        finally
+        {
+            _channel.Writer.TryComplete();
+            while (_channel.Reader.TryRead(out WriteRequest pending))
+            {
+                pending.Flush?.TrySetResult(false);
+            }
         }
     }
 

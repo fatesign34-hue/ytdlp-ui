@@ -30,6 +30,8 @@ public sealed class UiText : INotifyPropertyChanged
     public static string Get(string key) => Current[key];
     public static string EnumLabel(string value) => Get(value switch
     {
+        "best" => "Best",
+        "auto" => "Automatic",
         "Created" => "New",
         "PartialSuccess" => "Partial",
         _ => value

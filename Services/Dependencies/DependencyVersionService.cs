@@ -53,11 +53,21 @@ public sealed class DependencyVersionService : IDependencyVersionService
                 "Executable is not a Windows x64 PE file.");
         }
 
-        string installRoot = GetInstallRoot(primaryPath, descriptor.ExecutableRelativePath);
+        // A pair shipped side by side may be configured in a folder other than the archive's bin/.
+        string CompanionPath(DependencyExecutableDescriptor additional)
+        {
+            string primaryRelative = descriptor.ExecutableRelativePath.Replace('/', Path.DirectorySeparatorChar);
+            string companionRelative = additional.RelativePath.Replace('/', Path.DirectorySeparatorChar);
+            return string.Equals(Path.GetDirectoryName(primaryRelative), Path.GetDirectoryName(companionRelative),
+                StringComparison.OrdinalIgnoreCase)
+                ? Path.Combine(Path.GetDirectoryName(primaryPath)!, Path.GetFileName(companionRelative))
+                : Path.Combine(GetInstallRoot(primaryPath, primaryRelative), companionRelative);
+        }
+
         List<string> missingExecutables = new();
         foreach (DependencyExecutableDescriptor additional in descriptor.AdditionalExecutables)
         {
-            string additionalPath = Path.Combine(installRoot, additional.RelativePath);
+            string additionalPath = CompanionPath(additional);
             if (!File.Exists(additionalPath))
             {
                 missingExecutables.Add(additional.Id);
@@ -150,7 +160,7 @@ public sealed class DependencyVersionService : IDependencyVersionService
         {
             foreach (DependencyExecutableDescriptor additional in descriptor.AdditionalExecutables)
             {
-                string additionalPath = Path.Combine(installRoot, additional.RelativePath);
+                string additionalPath = CompanionPath(additional);
                 ProcessResult additionalResult = await _processRunner.RunAsync(
                         new ProcessRequest
                         {

@@ -19,24 +19,28 @@ public partial class App : Application
     {
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        bool isolated = e.Args.Contains("--isolated-acceptance", StringComparer.OrdinalIgnoreCase);
 
         try
         {
+            UiText.Current.Apply("system");
             // A second process must not initialize storage or clean up another session's files.
             _singleInstance = SingleInstanceGuard.Acquire();
             if (!_singleInstance.IsPrimaryInstance)
             {
+                UiText.Current.Apply(SingleInstanceGuard.ReadLanguage());
                 MessageBox.Show(
-                    $"{ApplicationVersion.Name} 已在运行。请切换到现有窗口。",
-                    "应用已运行",
+                    UiText.Format("SwitchWindow", ApplicationVersion.Name),
+                    UiText.Get("AlreadyRunning"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
                 Shutdown(0);
                 return;
             }
 
-            Services = await ApplicationServices.CreateAsync().ConfigureAwait(true);
+            Services = await ApplicationServices.CreateAsync(isolated).ConfigureAwait(true);
             UiText.Current.Apply(Services.Settings.Current.UiLanguage);
+            _singleInstance.PublishLanguage(UiText.Current.Code);
             RegisterGlobalExceptionHandlers();
             Services.Logging.Information("Startup", "Application services initialized.");
             ApplicationPalette.Apply(this, Services.Settings.Current.Appearance);
@@ -51,9 +55,12 @@ public partial class App : Application
         catch (Exception exception)
         {
             Services?.Logging.Critical("Startup", "Application startup failed.", exception);
-            WriteStartupCrashLog(exception);
+            if (!isolated)
+            {
+                WriteStartupCrashLog(exception);
+            }
             MessageBox.Show(
-                $"应用启动失败。请查看日志后重试。\n\n{exception.Message}",
+                UiText.Get("StartupFailed") + "\n\n" + SensitiveDataRedactor.Redact(exception.Message),
                 ApplicationVersion.Name,
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
@@ -65,6 +72,7 @@ public partial class App : Application
         Dispatcher.BeginInvoke(() =>
         {
             UiText.Current.Apply(settings.UiLanguage);
+            _singleInstance?.PublishLanguage(UiText.Current.Code);
             ApplicationPalette.Apply(this, settings.Appearance);
         });
 
@@ -128,8 +136,8 @@ public partial class App : Application
         e.Handled = true;
 
         MessageBox.Show(
-            $"操作未能完成。应用已记录诊断信息。\n\n{e.Exception.Message}",
-            "发生错误",
+            UiText.Get("OperationFailed") + "\n\n" + SensitiveDataRedactor.Redact(e.Exception.Message),
+            ApplicationVersion.Name,
             MessageBoxButton.OK,
             MessageBoxImage.Error);
     }

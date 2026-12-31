@@ -9,6 +9,9 @@ namespace IDM_UltraV3Pro.Infrastructure;
 /// <summary>Keep normal windows within the current monitor's work area, excluding the taskbar.</summary>
 public static class WindowWorkArea
 {
+    private static readonly DependencyProperty OriginalMinimumProperty = DependencyProperty.RegisterAttached(
+        "OriginalMinimum", typeof(Size), typeof(WindowWorkArea), new PropertyMetadata(Size.Empty));
+
     public static readonly DependencyProperty EnabledProperty = DependencyProperty.RegisterAttached(
         "Enabled", typeof(bool), typeof(WindowWorkArea), new PropertyMetadata(false, Changed));
 
@@ -36,6 +39,11 @@ public static class WindowWorkArea
     private static void OnLoaded(object sender, RoutedEventArgs args)
     {
         var window = (Window)sender;
+        if (((Size)window.GetValue(OriginalMinimumProperty)).IsEmpty)
+        {
+            window.SetValue(OriginalMinimumProperty, new Size(window.MinWidth, window.MinHeight));
+        }
+
         Fit(window);
         if (PresentationSource.FromVisual(window) is HwndSource source)
         {
@@ -77,12 +85,21 @@ public static class WindowWorkArea
         }
 
         var area = info.Work;
-        var bounds = Limit(new Size(window.Width, window.Height),
-            new Size(area.Right - area.Left, area.Bottom - area.Top), VisualTreeHelper.GetDpi(window));
-        window.MinWidth = Math.Min(window.MinWidth, bounds.Width);
-        window.MinHeight = Math.Min(window.MinHeight, bounds.Height);
-        window.Width = bounds.Width;
-        window.Height = bounds.Height;
+        var pixels = new Size(area.Right - area.Left, area.Bottom - area.Top);
+        var dpi = VisualTreeHelper.GetDpi(window);
+        var original = (Size)window.GetValue(OriginalMinimumProperty);
+        if (original.IsEmpty)
+        {
+            return;
+        }
+
+        // Constrain the original XAML minimum, not the previous monitor's smaller value.
+        var minimum = Limit(original, pixels, dpi);
+        var bounds = Limit(new Size(window.Width, window.Height), pixels, dpi);
+        window.MinWidth = minimum.Width;
+        window.MinHeight = minimum.Height;
+        window.Width = Math.Max(minimum.Width, bounds.Width);
+        window.Height = Math.Max(minimum.Height, bounds.Height);
 
         // Native coordinates also work for monitors to the left of the primary display.
         if (window.WindowStartupLocation != WindowStartupLocation.Manual && GetWindowRect(handle, out var frame))

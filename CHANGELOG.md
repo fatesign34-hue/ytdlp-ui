@@ -1,8 +1,15 @@
 # Changelog
 
-## 3.1.0 — stable build under test (unreleased)
+## [3.1.0](https://github.com/fatesign34-hue/ytdlp-ui/releases/tag/v3.1.0)
 
 - Rename the app to ytdlp-ui. Keep the existing per-user data directory, installer identity and single-instance lock for upgrades. New downloads and source archives use the ytdlp-ui name.
+- Fit dialogs to smaller work areas, keep key actions reachable at high DPI and localize dependency checks and progress messages in all ten UI languages.
+- Distinguish incomplete transfers from sign-in failures and unsupported links. Keep partial data for retrying the same task when the source supports resuming.
+- Validate ffprobe next to the selected FFmpeg executable even if the folder is not named `bin`. Do not use a different installation in a neighboring directory.
+- Keep history actions disabled until a record is selected, so an empty selection no longer reports a missing file or folder.
+- Wait for pending log writes when flushing and report a stopped writer without hanging.
+- Reduce the risk of an empty partial file when pausing at the first progress update. Keep adaptive reads and resume support.
+- Add opt-in `--isolated-acceptance` for a fresh temporary application profile without importing existing user data. This does not isolate network access.
 
 - Retry interrupted dependency response reads, including truncated TLS frames, without treating storage or certificate errors as retryable.
 - Close the diagnostic ZIP before replacing it on Windows. Export event metadata instead of free-form messages and exceptions that can reveal paths or URLs.

@@ -19,6 +19,7 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
     </Window.Resources>
+    <i:WindowViewport LayoutFloor="924,410">
     <Grid Margin="22">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -37,7 +38,7 @@
         </Grid>
 
         <Border Grid.Row="1" Margin="0,17,0,12" Padding="12" Background="{DynamicResource PanelRaisedBrush}" BorderBrush="{DynamicResource AccentDarkBrush}" BorderThickness="1,0,0,0">
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource MutedTextBrush}" Text="{i:Loc InstallHint}"/>
+            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource MutedTextBrush}" Text="{i:Loc InstallHint, IsolatedInstallHint}"/>
         </Border>
 
         <DataGrid x:Name="DependencyGrid"
@@ -114,4 +115,5 @@
             <Button Grid.Column="1" Style="{StaticResource ActionButton}" IsEnabled="{Binding CanStart}" Content="{i:Loc Close}" IsCancel="True"/>
         </Grid>
     </Grid>
+    </i:WindowViewport>
 </Window>

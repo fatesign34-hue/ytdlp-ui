@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Logging;
 using IDM_UltraV3Pro.Models;
 using IDM_UltraV3Pro.Models.Dependencies;
@@ -79,14 +80,16 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         cancellationToken.ThrowIfCancellationRequested();
         if (!result.IsSuccess)
         {
-            var failure = ClassifyError(result, mediaUri!);
-            if (!task.DownloadPlaylist && YouTubeNetworkPolicy.AppliesTo(mediaUri!)
-                && YouTubeFailure.StopsDownload(failure.Code))
+            if (!task.DownloadPlaylist && result.Started && YouTubeNetworkPolicy.AppliesTo(mediaUri!))
             {
-                throw new MediaPreflightException(failure.Code, failure.Message);
+                var (code, key) = YouTubeFailure.ClassifyKey(result);
+                if (YouTubeFailure.StopsDownload(code))
+                {
+                    throw new MediaPreflightException(code, key);
+                }
             }
 
-            throw new InvalidOperationException(failure.Message);
+            throw new InvalidOperationException(ClassifyError(result, mediaUri!).Message);
         }
 
         try
@@ -231,7 +234,7 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
                 totalOutputBytes,
                 averageSpeed,
                 error.Code,
-                $"部分项目下载成功：{error.Message}",
+                $"{UiText.Get("Partial")} · {error.Message}",
                 existingFiles.Length,
                 Math.Max(1, reportedErrors));
         }
@@ -272,6 +275,9 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
         arguments.Add("--progress");
         arguments.Add("--continue");
         arguments.Add("--part");
+        // Start above the usual 128 KiB file buffer so an early pause can retain the
+        // first full block. Let yt-dlp adapt subsequent reads to the connection.
+        arguments.AddRange(["--buffer-size", "160K"]);
         // A missing fragment must not be reported as a complete video.
         arguments.AddRange(["--socket-timeout", "30", "--retries", "4", "--fragment-retries", "4",
             "--retry-sleep", "http:exp=1:8", "--retry-sleep", "fragment:exp=1:8",
@@ -537,45 +543,51 @@ public sealed class YtDlpDownloadEngine : IDownloadEngine
             return YouTubeFailure.Classify(result);
         }
 
-        string detail = SensitiveDataRedactor.Redact(
-            string.IsNullOrWhiteSpace(result.StandardError) ? result.StartError ?? "yt-dlp 执行失败。" : result.StandardError);
-        string lower = detail.ToLowerInvariant();
         if (result.TimedOut)
         {
-            return ("timeout", "yt-dlp 执行超时。");
+            return ("timeout", UiText.Get("YtProcessTimeout"));
+        }
+
+        // Only the final diagnostic describes the outcome; warnings can mention unrelated cookies.
+        string detail = string.IsNullOrWhiteSpace(result.StandardError)
+            ? result.StartError ?? UiText.Get("Unknown") : result.StandardError;
+        string[] lines = detail.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string last = SensitiveDataRedactor.Redact(
+            lines.LastOrDefault(line => line.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase))
+                ?? lines.LastOrDefault() ?? UiText.Get("Unknown"));
+        string lower = last.ToLowerInvariant();
+        if (lower.Contains("postprocessing: conversion failed"))
+        {
+            return ("yt_dlp_failed", UiText.Get("ConversionFailed"));
         }
 
         if (lower.Contains("login") || lower.Contains("sign in") || lower.Contains("cookies"))
         {
-            return ("authentication_required", "站点要求登录或 Cookie 无效。请确认您有访问权限并重新配置 Cookie。");
+            return ("authentication_required", UiText.Get("MediaLogin"));
         }
 
         if (lower.Contains("geo") || lower.Contains("not available in your country"))
         {
-            return ("region_restricted", "内容受地区限制；应用不会绕过该限制。");
+            return ("region_restricted", UiText.Get("YtRegion"));
         }
 
         if (lower.Contains("private video") || lower.Contains("members-only") || lower.Contains("paid"))
         {
-            return ("access_restricted", "内容受访问控制保护；请仅下载您有权访问的内容。");
+            return ("access_restricted", UiText.Get("YtAccess"));
         }
 
         if (lower.Contains("requested format") || lower.Contains("format is not available"))
         {
-            return ("format_unavailable", "所选格式不可用，请重新获取格式列表并选择其他格式。");
+            return ("format_unavailable", UiText.Get("YtFormat"));
         }
 
         if (lower.Contains("unable to download") || lower.Contains("network") || lower.Contains("timed out"))
         {
-            return ("network", "网络请求失败，请检查连接后重试。技术详情：" + LastMeaningfulLine(detail));
+            return ("network", UiText.Format("MediaNetwork", last));
         }
 
-        return ("yt_dlp_failed", "yt-dlp 下载失败：" + LastMeaningfulLine(detail));
+        return ("yt_dlp_failed", UiText.Format("MediaFailure", last));
     }
-
-    private static string LastMeaningfulLine(string value) =>
-        value.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .LastOrDefault() ?? "未知错误";
 
     private static long SumFileSizes(IEnumerable<string> files)
     {

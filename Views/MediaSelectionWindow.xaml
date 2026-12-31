@@ -19,6 +19,7 @@
       </Setter>
     </Style>
   </Window.Resources>
+  <i:WindowViewport LayoutFloor="834,410">
   <Grid Margin="22,18">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
@@ -49,7 +50,7 @@
           <CheckBox Content="{i:Loc Extract}" IsChecked="{Binding AudioOnly}" IsEnabled="{Binding HasVideo}"
                     Visibility="{Binding ShowAudioSwitch, Converter={StaticResource BooleanToVisibilityConverter}}"/>
           <TextBlock Text="{i:Loc Output}" Margin="18,0,10,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}"/>
-          <ComboBox ItemsSource="{Binding Containers}" SelectedItem="{Binding Container}" Width="94"
+          <ComboBox ItemTemplate="{StaticResource LocalOption}" ItemsSource="{Binding Containers}" SelectedItem="{Binding Container}" Width="94"
                     AutomationProperties.Name="{i:Loc OutputHint}"/>
         </StackPanel>
         <Button x:Name="RecommendationButton" Content="{i:Loc Recommended}" Command="{Binding UseRecommendationCommand}"
@@ -187,4 +188,5 @@
       </TextBlock>
     </DockPanel>
   </Grid>
+  </i:WindowViewport>
 </Window>

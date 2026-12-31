@@ -13,6 +13,46 @@ namespace IDM_UltraV3Pro.Tests;
 public sealed class SecurityAndUtilityTests
 {
     [TestMethod]
+    public async Task LogFlushWaitsForEarlierWritesWithoutClosingTheWriterAsync()
+    {
+        using TestDirectory directory = new();
+        TestApplicationPathService paths = new(directory.Root);
+        await using FileLoggingService log = new(paths);
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(15));
+
+        await log.FlushAsync(timeout.Token);
+        log.Information("Test", "first entry");
+        await log.FlushAsync(timeout.Token);
+        string first = await File.ReadAllTextAsync(log.CurrentLogFilePath, timeout.Token);
+        StringAssert.Contains(first, "first entry");
+
+        await AssertThrowsAsync<OperationCanceledException>(() => log.FlushAsync(new CancellationToken(true)));
+        log.Information("Test", "second entry");
+        await Task.WhenAll(log.FlushAsync(timeout.Token), log.FlushAsync(timeout.Token));
+        string[] lines = Directory.EnumerateFiles(paths.LogsDirectory, "app-*.log")
+            .Order(StringComparer.Ordinal)
+            .SelectMany(File.ReadLines)
+            .ToArray();
+        Assert.AreEqual(2, lines.Length);
+        StringAssert.EndsWith(lines[1], "second entry");
+        Assert.AreEqual(2, log.GetRecentEntries().Count);
+    }
+
+    [TestMethod]
+    public async Task FailedLogWriterReleasesPendingAndFutureFlushCallsAsync()
+    {
+        using TestDirectory directory = new();
+        TestApplicationPathService paths = new(directory.Root);
+        await using FileLoggingService log = new(paths);
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(15));
+        Directory.CreateDirectory(log.CurrentLogFilePath);
+
+        log.Information("Test", "cannot append to a directory");
+        await AssertThrowsAsync<IOException>(() => log.FlushAsync(timeout.Token));
+        await AssertThrowsAsync<IOException>(() => log.FlushAsync(timeout.Token));
+    }
+
+    [TestMethod]
     public void UrlValidatorAllowsOnlyAbsoluteHttpsNetworkUrls()
     {
         Assert.IsTrue(UrlValidator.TryValidateHttps("https://example.com/media?id=1", out Uri? uri, out _));

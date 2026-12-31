@@ -31,8 +31,9 @@ public partial class SettingsWindow : Window
         ResolutionBox.ItemsSource = MediaOptions.Resolutions;
         VideoContainerBox.ItemsSource = MediaOptions.VideoContainers;
         AudioFormatBox.ItemsSource = MediaOptions.AudioFormats;
-        LanguageBox.ItemsSource = UiText.Languages.Prepend(new UiText.Choice("system", UiText.Get("System")));
-        AppearanceBox.ItemsSource = new[] { UiText.Get("Dark"), UiText.Get("Light"), UiText.Get("System") };
+        RefreshLanguageChoices();
+        UiText.Current.PropertyChanged += LanguageChanged;
+        Closed += (_, _) => UiText.Current.PropertyChanged -= LanguageChanged;
         ClipboardBehaviorBox.ItemsSource = Enum.GetValues<ClipboardBehavior>();
         BrowserComboBox.ItemsSource = new[]
         {
@@ -48,6 +49,24 @@ public partial class SettingsWindow : Window
         };
 
         LoadSettings();
+    }
+
+    private void LanguageChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(UiText.Code))
+        {
+            RefreshLanguageChoices();
+        }
+    }
+
+    private void RefreshLanguageChoices()
+    {
+        var language = LanguageBox.SelectedValue;
+        int appearance = AppearanceBox.SelectedIndex;
+        LanguageBox.ItemsSource = UiText.Languages.Prepend(new UiText.Choice("system", UiText.Get("System")));
+        AppearanceBox.ItemsSource = new[] { UiText.Get("Dark"), UiText.Get("Light"), UiText.Get("System") };
+        LanguageBox.SelectedValue = language;
+        AppearanceBox.SelectedIndex = appearance;
     }
 
     private void LoadSettings()

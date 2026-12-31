@@ -132,6 +132,8 @@ public sealed class DownloadCenterTests
             Assert.AreSame(first, grid.SelectedItem);
             Capture(main, "light");
             CheckLanguages(main, grid, first);
+            CheckSmallDisplay(main, (TextBox)main.FindName("UrlBox"),
+                Children<Button>(main).Single(b => Equals(b.Content, UiText.Get("ResumeQueue"))));
             ApplicationPalette.Apply(app, "dark");
             Pump(main);
             Assert.AreEqual("#FF0B111B", main.Background.ToString());
@@ -350,9 +352,22 @@ public sealed class DownloadCenterTests
             DownloadMode = "Video"
         };
         grid.ItemsSource = new[] { sample };
+        string[] actions = ["OpenFileButton", "OpenFolderButton", "RedownloadButton", "CopyUrlButton", "DeleteButton"];
+        void AssertSelectionActions(bool enabled)
+        {
+            foreach (var name in actions)
+            {
+                Assert.AreEqual(enabled, ((Button)window.FindName(name)).IsEnabled, name);
+            }
+
+            Assert.IsTrue(((Button)window.FindName("ClearButton")).IsEnabled);
+        }
+
         Assert.IsFalse(path.IsVisible);
+        AssertSelectionActions(false);
         grid.SelectedItem = sample;
         Pump(window);
+        AssertSelectionActions(true);
         Assert.IsTrue(title.IsReadOnly && path.IsReadOnly);
         Assert.AreEqual(sample.Title, title.Text);
         Assert.AreEqual(sample.FilePath, path.Text);
@@ -366,6 +381,7 @@ public sealed class DownloadCenterTests
         grid.SelectedItem = null;
         Pump(window);
         Assert.IsFalse(path.IsVisible);
+        AssertSelectionActions(false);
         window.Close();
     }
 
@@ -422,6 +438,30 @@ public sealed class DownloadCenterTests
         Pump(main);
     }
 
+    private static void CheckSmallDisplay(Window window, FrameworkElement primary, FrameworkElement action)
+    {
+        var original = new Size(window.Width, window.Height);
+        var minimum = new Size(window.MinWidth, window.MinHeight);
+        window.MinWidth = window.MinHeight = 0;
+        window.Width = 683;
+        window.Height = 340;
+        Pump(window);
+        foreach (var control in new[] { primary, action })
+        {
+            control.BringIntoView();
+            Pump(window);
+            Assert.IsTrue(control.ActualWidth > 30 && control.ActualHeight >= 20, control.Name);
+            AssertInside(window, control);
+        }
+
+        window.MinWidth = minimum.Width;
+        window.MinHeight = minimum.Height;
+        window.Width = original.Width;
+        window.Height = original.Height;
+        Pump(window);
+        AssertInside(window, action);
+    }
+
     private static void CheckAppearance(ApplicationServices services)
     {
         var settings = new SettingsWindow(services.Settings);
@@ -462,6 +502,7 @@ public sealed class DownloadCenterTests
         Pump(localized);
         Assert.IsTrue(localized.ActualHeight <= 480);
         AssertInside(localized, (Button)localized.FindName("SaveButton"));
+        CheckSmallDisplay(localized, (ComboBox)localized.FindName("LanguageBox"), (Button)localized.FindName("SaveButton"));
         Capture(localized, "settings-small-ja");
         localized.Close();
         UiText.Current.Apply("zh-Hans");
@@ -576,6 +617,7 @@ public sealed class DownloadCenterTests
         AssertInside(localized, (Button)localized.FindName("BrowseButton"));
         AssertInside(localized, (Button)localized.FindName("EnqueueButton"));
         Capture(localized, "picker-de-scrolled");
+        CheckSmallDisplay(localized, (Button)localized.FindName("BrowseButton"), (Button)localized.FindName("EnqueueButton"));
         localized.Close();
         UiText.Current.Apply("zh-Hans");
     }

@@ -574,11 +574,11 @@ public sealed class DownloadQueueService : IDownloadQueueService
         bool skipMetadataPreflight = task.ConsumeMetadataPreflightBypass();
         if (skipMetadataPreflight)
         {
-            task.AppendInfo("恢复任务：已跳过重复媒体信息预检，直接尝试从已有临时文件继续。");
+            task.AppendInfo(UiText.Get("ContinueTransfer"));
         }
         else if (ConsumePreview(task))
         {
-            task.AppendInfo("已复用本次预览的媒体信息。");
+            task.AppendInfo(UiText.Get("ReusedPreview"));
         }
         else
         {
@@ -612,7 +612,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
             }
             catch (Exception exception)
             {
-                task.AppendInfo("媒体信息预检失败，将由下载阶段返回最终诊断：" + exception.Message);
+                task.AppendInfo(UiText.Format("PreflightFallback", exception.Message));
             }
         }
 

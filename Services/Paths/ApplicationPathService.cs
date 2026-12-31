@@ -14,7 +14,22 @@ public sealed class ApplicationPathService : IApplicationPathService
     };
 
     public ApplicationPathService(string? localApplicationData = null, string? roamingApplicationData = null)
+        : this(localApplicationData, roamingApplicationData, false)
     {
+    }
+
+    internal bool IsIsolated { get; }
+
+    internal static ApplicationPathService CreateIsolated()
+    {
+        // Never accept a user-supplied data path or migrate a real profile into a test run.
+        string root = Directory.CreateTempSubdirectory("ytdlp-ui-acceptance-").FullName;
+        return new ApplicationPathService(root, root, true);
+    }
+
+    private ApplicationPathService(string? localApplicationData, string? roamingApplicationData, bool isolated)
+    {
+        IsIsolated = isolated;
         ApplicationDirectory = Path.GetFullPath(AppContext.BaseDirectory);
 
         string localRoot = localApplicationData
@@ -32,7 +47,9 @@ public sealed class ApplicationPathService : IApplicationPathService
         TempDirectory = Path.Combine(UserRootDirectory, "Temp");
         ArchivesDirectory = Path.Combine(DataDirectory, "Archives");
         LocksDirectory = Path.Combine(UserRootDirectory, "Locks");
-        DefaultDownloadDirectory = WindowsKnownFolders.GetDownloadsPath();
+        DefaultDownloadDirectory = isolated
+            ? Path.Combine(UserRootDirectory, "Downloads")
+            : WindowsKnownFolders.GetDownloadsPath();
         SettingsFilePath = Path.Combine(ConfigDirectory, "settings.json");
         HistoryFilePath = Path.Combine(DataDirectory, "download-history.json");
         StatisticsFilePath = Path.Combine(DataDirectory, "statistics.json");

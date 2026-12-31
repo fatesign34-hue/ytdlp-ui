@@ -1,5 +1,8 @@
 using System.Text.RegularExpressions;
 using IDM_UltraV3Pro.Infrastructure;
+using IDM_UltraV3Pro.Models;
+using IDM_UltraV3Pro.Persistence;
+using IDM_UltraV3Pro.Services.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace IDM_UltraV3Pro.Tests;
@@ -7,6 +10,68 @@ namespace IDM_UltraV3Pro.Tests;
 [TestClass]
 public sealed class LocalizationTests
 {
+    [TestMethod]
+    public void ToolHintsExplainTemporaryStorageOnlyInAcceptanceMode()
+    {
+        foreach (var language in UiText.Languages)
+        {
+            var strings = UiText.Load(language.Code);
+            foreach (string key in new[] { "InstallHint", "PathsHelp" })
+            {
+                StringAssert.Contains(strings[key], "LocalAppData");
+                Assert.IsTrue(strings.TryGetValue("Isolated" + key, out var isolated), language.Code + "/" + key);
+                Assert.IsFalse(isolated.Contains("LocalAppData", StringComparison.OrdinalIgnoreCase));
+                StringAssert.Contains(isolated, "PATH");
+            }
+        }
+    }
+
+    [TestMethod]
+    public void AllLanguagesIncludeStartupAndQualityLabels()
+    {
+        foreach (var language in UiText.Languages)
+        {
+            var strings = UiText.Load(language.Code);
+            foreach (string key in new[] { "AlreadyRunning", "SwitchWindow", "StartupFailed", "OperationFailed", "Best", "Automatic" })
+            {
+                Assert.IsTrue(strings.ContainsKey(key), $"{language.Code}: {key}");
+            }
+
+            StringAssert.Contains(strings["SwitchWindow"], "{0}");
+        }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void ValidationAndQualityUseCurrentLanguageWithoutChangingStoredCodes()
+    {
+        using TestDirectory directory = new();
+        var service = new SettingsService(new TestApplicationPathService(directory.Root), new AtomicJsonStore());
+        var settings = new AppSettings { DownloadPath = "", FragmentThreads = 33 };
+        string previous = UiText.Current.Code;
+        try
+        {
+            foreach (var language in UiText.Languages)
+            {
+                UiText.Current.Apply(language.Code);
+                var errors = service.Validate(settings, false);
+                Assert.AreEqual(UiText.Get("FolderRequired"), errors.Errors.Single(
+                    e => e.PropertyName == nameof(settings.DownloadPath)).Message);
+                StringAssert.Contains(errors.ToDisplayMessage(), UiText.Get("Fragments"));
+                Assert.AreEqual(UiText.Get("Best"), UiText.EnumLabel(settings.PreferredResolution));
+                Assert.AreEqual(UiText.Get("Automatic"), UiText.EnumLabel(settings.BrowserCookieSource));
+                Assert.AreEqual("mp4", UiText.EnumLabel("mp4"));
+            }
+
+            Assert.AreEqual("best", settings.PreferredResolution);
+            Assert.AreEqual("auto", settings.BrowserCookieSource);
+        }
+        finally
+        {
+            UiText.Current.Apply(previous);
+        }
+    }
+
     [TestMethod]
     public void LanguageSelectionHandlesSystemVariantsAndUnknownCodes()
     {

@@ -22,9 +22,9 @@ Only download content you are allowed to access and save. Resume support depends
 
 ytdlp-ui（原名 IDM Ultra V3 Pro）是面向 Windows 10/11 x64 的 WPF 下载管理器。它可以下载用户有权获取的普通 HTTPS 文件，并通过 yt-dlp 获取受支持站点的公开视频或音频；FFmpeg 用于合并、封装、转码和媒体探测，aria2 仅作为普通文件直链的可选加速器。
 
-**[下载 3.1.0 RC1（Windows x64）](https://github.com/fatesign34-hue/ytdlp-ui/releases/tag/v3.1.0-rc.1)** · [本地构建与验证](docs/build-and-release.md)
+**[下载 ytdlp-ui 3.1.0（Windows x64）](https://github.com/fatesign34-hue/ytdlp-ui/releases/tag/v3.1.0)** · [所有版本](https://github.com/fatesign34-hue/ytdlp-ui/releases) · [本地构建与验证](docs/build-and-release.md)
 
-上面的链接仍是旧名称下发布的 RC1，安装包为 `IDM_UltraV3Pro_Setup_3.1.0.exe`。本仓库当前源码使用新名称，尚未发布稳定版。新旧包的数字版本均为 3.1.0，必须使用各自的校验清单。[历史验收记录](docs/final-verification.md)仅适用于 3.0.3。
+在发布页的 **Assets** 里选择 `ytdlp-ui-Setup-3.1.0.exe`。旧名 RC1 的安装包为 `IDM_UltraV3Pro_Setup_3.1.0.exe`。两者的数字版本都是 3.1.0，请按文件名和同一发布页的校验清单区分。
 
 在小屏或高缩放下，格式选择窗中部可滚动查看文件名和保存目录，底部保留入队按钮。选中下载历史后，可在表格下方查看并复制完整标题和路径。
 
@@ -32,9 +32,9 @@ ytdlp-ui（原名 IDM Ultra V3 Pro）是面向 Windows 10/11 x64 的 WPF 下载�
 
 本项目不提供 DRM、付费墙、登录权限或访问控制绕过功能。使用者必须遵守内容许可、站点条款和适用法律。
 
-## 安装与首次启动（ytdlp-ui 3.1.0 本地测试版）
+## 安装与首次启动（ytdlp-ui 3.1.0）
 
-以下步骤使用的是**改名后重新构建的安装包**，不是 RC1。若附有 `SHA256SUMS.txt`，可在安装包目录运行 `Get-FileHash -Algorithm SHA256 .\ytdlp-ui-Setup-3.1.0.exe` 对照同名条目。若摘要不一致，请停止安装。未签名的测试版本不能通过摘要确认发布者身份，请保留 Windows 安全保护。
+在安装包目录运行 `Get-FileHash -Algorithm SHA256 .\ytdlp-ui-Setup-3.1.0.exe`，与 `SHA256SUMS.txt` 中的同名条目核对。若摘要不一致，请停止安装。此版本未做 Authenticode 签名，摘要只能核对文件内容，不能确认发布者身份。请保留 Windows 安全保护。
 
 1. 退出正在运行的旧版，运行 `ytdlp-ui-Setup-3.1.0.exe`。默认按当前用户安装到 `%LocalAppData%\Programs\ytdlp-ui`，不要求管理员权限。原位升级会保留旧版安装目录，无须先卸载或手动移动数据。
 2. 安装结束后启动应用。缺少关键工具时会打开依赖管理向导；应用本身仍可启动，不会因离线或依赖损坏直接崩溃。
@@ -61,6 +61,12 @@ ytdlp-ui（原名 IDM Ultra V3 Pro）是面向 Windows 10/11 x64 的 WPF 下载�
 - 每个任务支持取消、重试、打开真实最终文件/目录和查看有界日志；历史记录使用 yt-dlp `after_move` 返回的真实路径，并维护累计下载统计。
 - Cookie 默认关闭。文件模式把用户选择的 Cookie 文件视为只读源输入，为每次 yt-dlp 调用创建唯一私有工作副本，并在调用结束后清理；yt-dlp 不会收到用户设置的源文件路径。浏览器 Cookie 模式继续直接使用 `--cookies-from-browser`。Cookie 仍是敏感凭据，不会显示内容或写入日志。
 - aria2 默认关闭，仅用于普通 HTTPS 文件直链。媒体分片仍由 yt-dlp 原生并发处理。
+
+### 隔离验收（可选）
+
+正常打开程序继续使用原有设置。要在本机用空白配置验收，请先关闭已运行的程序，再从发布目录运行 `& ".\ytdlp-ui.exe" --isolated-acceptance`。标题栏会显示“隔离验收”。每次启动在系统临时目录中创建新的 `ytdlp-ui-acceptance-…\IDM_UltraV3Pro`，不迁移旧设置、历史或统计，默认关闭 Cookie 和剪贴板监控。默认保存位置也在这个新目录中，可在主窗口查看。
+
+这只是数据隔离，不是网络或安全沙箱。仍会使用本机网络以及正常的工具查找规则。请勿导入日常配置、打开 Cookie 或选择私人下载目录。临时文件夹不会由应用在退出时删除，也不保证由系统长期保留。正式下载请用普通模式。
 
 ## 手动配置依赖
 
@@ -96,14 +102,14 @@ ytdlp-ui 与旧版共用同一个用户数据目录和单实例锁。路径中�
 Set-Location "<project-root>"
 .\scripts\restore.ps1
 dotnet build .\ytdlp-ui.slnx -c Debug --no-restore
-& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Debug\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 214
+& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Debug\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 226
 dotnet build .\ytdlp-ui.slnx -c Release --no-restore
-& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Release\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 214
+& ".\artifacts\bin\IDM_UltraV3Pro.Tests\Release\net10.0-windows\IDM_UltraV3Pro.Tests.exe" --minimum-expected-tests 226
 .\scripts\publish.ps1 -Runtime win-x64 -NoRestore
 .\scripts\build-installer.ps1 -SkipPublish
 ```
 
-本项目使用 Microsoft Testing Platform。不要把普通 `dotnet test` 返回“发现 0 项、退出码 5”的结果当成通过；发布验证必须运行上面的测试可执行文件并设置 `--minimum-expected-tests 214`，或使用等价的 `scripts\test.ps1` 入口。
+本项目使用 Microsoft Testing Platform。不要把普通 `dotnet test` 返回“发现 0 项、退出码 5”的结果当成通过；发布验证必须运行上面的测试可执行文件并设置 `--minimum-expected-tests 226`，或使用等价的 `scripts\test.ps1` 入口。
 
 发布目录是 `artifacts\publish\win-x64`，本地构建的安装包输出到 `artifacts\installer\ytdlp-ui-Setup-3.1.0.exe`。主程序为 `ytdlp-ui.exe`。发布是 `net10.0-windows`、`win-x64`、self-contained、single-file 主程序；WPF/运行时可能仍生成必要旁加载文件，因此安装器会复制完整发布目录，而不是只复制 EXE。
 

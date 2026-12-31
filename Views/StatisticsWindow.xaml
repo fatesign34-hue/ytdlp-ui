@@ -11,6 +11,7 @@
         MinHeight="450"
         i:WindowWorkArea.Enabled="True"
         WindowStartupLocation="CenterOwner">
+    <i:WindowViewport LayoutFloor="744,410">
     <Grid Margin="20">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
@@ -63,4 +64,5 @@
             <Button Style="{StaticResource PrimaryButton}" Content="{i:Loc Close}" Click="Close_Click"/>
         </WrapPanel>
     </Grid>
+    </i:WindowViewport>
 </Window>

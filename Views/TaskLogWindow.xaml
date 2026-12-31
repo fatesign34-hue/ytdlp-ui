@@ -11,11 +11,12 @@
         MinHeight="420"
         i:WindowWorkArea.Enabled="True"
         WindowStartupLocation="CenterOwner">
+    <i:WindowViewport LayoutFloor="664,380">
     <Grid Margin="20">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
             <TextBlock FontSize="22" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
-            <TextBlock Margin="0,5,0,12" Foreground="{DynamicResource MutedTextBrush}" Text="{Binding Status, Converter={StaticResource DownloadStatusConverter}}"/>
+            <TextBlock Margin="0,5,0,12" Foreground="{DynamicResource MutedTextBrush}" Text="{i:LocalValue Status}"/>
         </StackPanel>
         <TextBox Grid.Row="1"
                  IsReadOnly="True"
@@ -32,4 +33,5 @@
             <Button Style="{StaticResource ActionButton}" Content="{i:Loc Close}" IsCancel="True" Click="Close_Click"/>
         </StackPanel>
     </Grid>
+    </i:WindowViewport>
 </Window>

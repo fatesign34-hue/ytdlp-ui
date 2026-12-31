@@ -96,9 +96,13 @@ public sealed class ApplicationServices : IAsyncDisposable
 
     private DownloadActivityRecorder ActivityRecorder { get; }
 
-    public static async Task<ApplicationServices> CreateAsync(CancellationToken cancellationToken = default)
+    public static Task<ApplicationServices> CreateAsync(CancellationToken cancellationToken = default) =>
+        CreateAsync(false, cancellationToken);
+
+    internal static async Task<ApplicationServices> CreateAsync(bool isolated, CancellationToken cancellationToken = default)
     {
-        ApplicationServices services = await CreateAsync(new ApplicationPathService(), cancellationToken).ConfigureAwait(false);
+        var paths = isolated ? ApplicationPathService.CreateIsolated() : new ApplicationPathService();
+        ApplicationServices services = await CreateAsync(paths, cancellationToken).ConfigureAwait(false);
         SettingsManager.Configure(services.Settings);
         return services;
     }

@@ -15,6 +15,43 @@ namespace IDM_UltraV3Pro.Tests;
 public sealed class YtDlpMetadataAndNamingTests
 {
     [TestMethod]
+    [DoNotParallelize]
+    public async Task PostprocessingFailuresUseTheSelectedLanguageAndNeverClaimSuccess()
+    {
+        using TestDirectory directory = new();
+        var engine = CreateEngine(directory, new StubProcessRunner((_, _) =>
+            FailureResult("WARNING: cookies may be outdated\nERROR: Postprocessing: Conversion failed!")));
+        using var task = CreateTask(directory.Root);
+        task.CommitOutputStem("Sample");
+        string previous = UiText.Current.Code;
+        try
+        {
+            foreach (var language in UiText.Languages)
+            {
+                UiText.Current.Apply(language.Code);
+                var result = await engine.DownloadAsync(task);
+                Assert.AreEqual(DownloadEngineOutcome.Failed, result.Outcome);
+                Assert.AreEqual(0, result.OutputFiles.Count);
+                Assert.AreEqual("yt_dlp_failed", result.ErrorCode);
+                Assert.AreEqual(UiText.Load(language.Code)["ConversionFailed"], result.ErrorMessage);
+                Assert.AreEqual(result.ErrorMessage,
+                    YouTubeFailure.Classify(FailureResult("ERROR: Postprocessing: Conversion failed!")).Message);
+            }
+
+            var other = CreateEngine(directory, new StubProcessRunner((_, _) =>
+                FailureResult("WARNING: login required\nERROR: offline https://example.invalid/?id=private_marker")));
+            var generic = await other.DownloadAsync(task);
+            Assert.AreEqual("yt_dlp_failed", generic.ErrorCode);
+            Assert.IsFalse(generic.ErrorMessage!.Contains("private_marker", StringComparison.Ordinal));
+            StringAssert.Contains(generic.ErrorMessage, "offline");
+        }
+        finally
+        {
+            UiText.Current.Apply(previous);
+        }
+    }
+
+    [TestMethod]
     public async Task SlowTransfersUseBoundedRetriesAndNeverSkipMissingFragments()
     {
         using TestDirectory directory = new();
@@ -39,6 +76,9 @@ public sealed class YtDlpMetadataAndNamingTests
             Assert.AreEqual("4", args[Array.IndexOf(args, "--retries") + 1]);
             Assert.AreEqual("4", args[Array.IndexOf(args, "--fragment-retries") + 1]);
             Assert.AreEqual("30", args[Array.IndexOf(args, "--socket-timeout") + 1]);
+            Assert.AreEqual(1, args.Count(arg => arg == "--buffer-size"));
+            Assert.AreEqual("160K", args[Array.IndexOf(args, "--buffer-size") + 1]);
+            CollectionAssert.DoesNotContain(args, "--no-resize-buffer");
         }
     }
 
@@ -76,6 +116,9 @@ public sealed class YtDlpMetadataAndNamingTests
         }
         CollectionAssert.Contains(requests[0], "--dump-single-json");
         CollectionAssert.Contains(requests[2], "--continue");
+        CollectionAssert.DoesNotContain(requests[0], "--buffer-size");
+        CollectionAssert.Contains(requests[1], "--buffer-size");
+        CollectionAssert.Contains(requests[2], "--buffer-size");
         CollectionAssert.Contains(requests[2], "Sample.%(ext)s");
     }
 

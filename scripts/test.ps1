@@ -3,7 +3,7 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
     [ValidateRange(1, 100000)]
-    [int]$MinimumExpectedTests = 214,
+    [int]$MinimumExpectedTests = 226,
     [switch]$NoRestore,
     [switch]$NoBuild
 )

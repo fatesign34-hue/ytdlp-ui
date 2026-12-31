@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text;
 using IDM_UltraV3Pro.Downloads;
+using IDM_UltraV3Pro.Infrastructure;
 using IDM_UltraV3Pro.Logging;
 
 namespace IDM_UltraV3Pro.Models;
@@ -412,7 +413,7 @@ public sealed class DownloadTask : INotifyPropertyChanged, IDisposable
             AverageSpeedBytesPerSecond = 0;
             EstimatedTimeRemaining = null;
             TransitionTo(DownloadStatus.Paused);
-            AppendInfo("任务已软暂停；临时文件已保留。");
+            AppendInfo(UiText.Get("SoftPaused"));
         }
     }
 
@@ -439,7 +440,7 @@ public sealed class DownloadTask : INotifyPropertyChanged, IDisposable
             OnPropertyChanged(nameof(CompletedAt));
 
             TransitionTo(DownloadStatus.Queued);
-            AppendInfo("任务已重新排队，将从已有临时文件继续。");
+            AppendInfo(UiText.Get("Resuming"));
         }
     }
 

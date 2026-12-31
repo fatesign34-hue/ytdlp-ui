@@ -99,7 +99,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
                 status.CurrentVersion,
                 status.Validation?.AuthenticodeStatus ?? AuthenticodeStatus.Unknown,
                 null,
-                "已安装版本满足固定清单要求。",
+                UiText.Get("Verified"),
                 TimeSpan.Zero);
         }
 
@@ -196,7 +196,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
                         descriptor.Id,
                         Path.GetFullPath(managedPath),
                         DependencyResolutionSource.ManagedTools,
-                        "自定义工具路径未通过验证，已使用应用管理版本。");
+                        UiText.Get("ToolFallback"));
                     if (_resolver is DependencyResolver resolver)
                     {
                         resolver.UseVerifiedFallback(resolution, managed);
@@ -228,7 +228,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
             ? DependencyStatusKind.Outdated
             : DependencyStatusKind.Ready;
         string? message = validation.DetectedVersion! > target && !descriptor.AllowDowngrade
-            ? "检测到比固定清单更新的版本；不会自动降级。"
+            ? UiText.Get("ToolNewer")
             : resolution.Message;
 
         return new DependencyStatus(
@@ -268,7 +268,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
             using DependencyInstallLock installLock = await DependencyInstallLock.AcquireAsync(operationCancellation.Token)
                 .ConfigureAwait(false);
 
-            progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Checking, "正在检查本地文件和固定清单…"));
+            progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Checking, UiText.Get("Checking")));
             DependencyCheckpoint.CheckPath(_paths.TempDirectory);
             if (Directory.Exists(workingRoot))
             {
@@ -299,7 +299,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
             progress?.Report(Progress(
                 descriptor.Id,
                 DependencyInstallStage.VerifyingExecutable,
-                "正在验证架构、版本、配套程序和 Authenticode 状态…"));
+                UiText.Get("ToolVerifyProgram")));
             DependencyValidationResult stagedValidation = await _versionService.ValidateAsync(
                     descriptor,
                     stagedExecutable,
@@ -313,11 +313,11 @@ public sealed class DependencyInstallerService : IDependencyInstaller
                     stagedValidation.ErrorMessage ?? "Downloaded dependency failed validation.");
             }
 
-            progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Installing, "正在原子替换应用管理版本…"));
+            progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Installing, UiText.Get("Installing")));
             var (installedExecutable, installedValidation) = await ActivateAsync(
                 descriptor, payloadDirectory, () => rolledBack = true, operationCancellation.Token).ConfigureAwait(false);
 
-            progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Completed, "安装和版本验证完成。"));
+            progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Completed, UiText.Get("Verified")));
             _logging.Information(
                 "DependencyInstaller",
                 $"Installed '{descriptor.Id}' version {installedValidation.DetectedVersion}; Authenticode={installedValidation.AuthenticodeStatus}.");
@@ -336,7 +336,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
         }
         catch (OperationCanceledException) when (operationCancellation.IsCancellationRequested)
         {
-            progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Cancelled, "依赖安装已取消。"));
+            progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Cancelled, UiText.Get("Cancelled")));
             return new DependencyInstallResult(
                 descriptor.Id,
                 false,
@@ -451,7 +451,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
                         download.ErrorMessage ?? "Dependency download failed.");
                 }
 
-                progress?.Report(Progress(descriptor.Id, DependencyInstallStage.VerifyingHash, "正在验证 SHA-256…"));
+                progress?.Report(Progress(descriptor.Id, DependencyInstallStage.VerifyingHash, UiText.Get("ToolVerifyHash")));
                 if (descriptor.ExpectedSizeBytes.HasValue && new FileInfo(partialPath).Length != descriptor.ExpectedSizeBytes)
                 {
                     throw new DependencyInstallException("LENGTH_MISMATCH", UiText.Get("ToolLength"));
@@ -476,7 +476,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
             throw new DependencyInstallException("LENGTH_MISMATCH", UiText.Get("ToolLength"));
         }
 
-        progress?.Report(Progress(descriptor.Id, DependencyInstallStage.VerifyingHash, "正在验证 SHA-256…"));
+        progress?.Report(Progress(descriptor.Id, DependencyInstallStage.VerifyingHash, UiText.Get("ToolVerifyHash")));
         if (!await _hashVerification.VerifySha256Async(workingPackage, descriptor.Sha256, cancellationToken)
                 .ConfigureAwait(false))
         {
@@ -494,7 +494,7 @@ public sealed class DependencyInstallerService : IDependencyInstaller
         CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(payloadDirectory);
-        progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Extracting, "正在安全解压到独立临时目录…"));
+        progress?.Report(Progress(descriptor.Id, DependencyInstallStage.Extracting, UiText.Get("ToolPreparing")));
 
         switch (descriptor.ArchiveType)
         {
